@@ -1,0 +1,10 @@
+NETDIAG - Diagnostic Report
+Target: api.example.com
+[PASS] DNS Resolution    A and AAAA records resolved (12ms)
+[PASS] TCP Connectivity  port 443 reachable (31ms)
+[PASS] TLS Handshake     certificate valid, expires in 61d (48ms)
+[PASS] HTTP Response     200 OK (210ms)
+From this host, no fault was detected over the first address of each family.
+Next: Run netdiag from the customer's network.
+Next: Check the client's proxy, DNS, and TLS configuration.
+Next: An intermittent fault can depend on an address this run did not dial.

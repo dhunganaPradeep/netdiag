@@ -1,0 +1,250 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/USERNAME/netdiag/schema/report.v1.json",
+  "title": "netdiag report v1",
+  "description": "One netdiag check. schema_version stays 1 when a field or a code is added. Renaming or removing a field or a code bumps it. Consumers must ignore unknown fields. Every duration is an integer microsecond count with a _us suffix, truncated toward zero. Phase clocks are never negative. skew_us is signed. Remote strings have controls and bidi marks removed and are capped at 256 runes. status INCOMPLETE means the run was cancelled and no phase failed.",
+  "$ref": "#/$defs/Document",
+  "$defs": {
+    "Document": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["schema_version", "tool", "generated_at", "target", "options", "exit_code", "status", "interrupted", "phases", "diagnosis"],
+      "properties": {
+        "schema_version": {"type": "integer", "const": 1},
+        "tool": {"$ref": "#/$defs/Tool"},
+        "generated_at": {"type": "string", "format": "date-time"},
+        "target": {"$ref": "#/$defs/Target"},
+        "options": {"$ref": "#/$defs/Options"},
+        "exit_code": {"type": "integer"},
+        "status": {"type": "string", "enum": ["PASS", "WARN", "FAIL", "INCOMPLETE"]},
+        "interrupted": {"type": "boolean"},
+        "phases": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/$defs/Phase"}},
+        "diagnosis": {"$ref": "#/$defs/Diagnosis"}
+      }
+    },
+    "Tool": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"type": "string"},
+        "version": {"type": "string"}
+      }
+    },
+    "Target": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["url", "scheme", "host", "port"],
+      "properties": {
+        "url": {"type": "string", "description": "Redacted check URL."},
+        "scheme": {"type": "string"},
+        "host": {"type": "string", "description": "Redacted host."},
+        "port": {"type": "string"}
+      }
+    },
+    "Options": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["insecure", "show_query", "dns_degraded"],
+      "properties": {
+        "insecure": {"type": "boolean"},
+        "show_query": {"type": "boolean"},
+        "dns_degraded": {"type": "boolean"}
+      }
+    },
+    "Phase": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["name", "code", "status", "summary", "duration_us", "details"],
+      "properties": {
+        "name": {"type": "string", "enum": ["dns", "tcp", "tls", "http"]},
+        "code": {"type": "string"},
+        "status": {"type": "string", "enum": ["PASS", "WARN", "FAIL", "SKIP"]},
+        "summary": {"type": "string"},
+        "duration_us": {"type": "integer", "minimum": 0},
+        "details": {"type": "object", "description": "DNSDetails, TCPDetails, TLSDetails, or HTTPDetails, chosen by name."}
+      }
+    },
+    "Diagnosis": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["code", "primary", "next_steps", "secondary", "observations"],
+      "properties": {
+        "code": {"type": "string"},
+        "primary": {"type": "string"},
+        "next_steps": {"type": "array", "items": {"type": "string"}},
+        "secondary": {"type": "array", "items": {"$ref": "#/$defs/Finding"}},
+        "observations": {"type": "array", "items": {"$ref": "#/$defs/Finding"}}
+      }
+    },
+    "Finding": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["code", "text"],
+      "properties": {
+        "code": {"type": "string"},
+        "text": {"type": "string"}
+      }
+    },
+    "DNSDetails": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["addresses", "cname_chain", "resolver", "queries", "degraded", "queried_name", "note", "reason", "error"],
+      "properties": {
+        "addresses": {"$ref": "#/$defs/DNSAddresses"},
+        "cname_chain": {"type": "array", "items": {"type": "string"}},
+        "resolver": {"type": "string"},
+        "queries": {"type": "array", "items": {"$ref": "#/$defs/DNSQuery"}},
+        "degraded": {"type": "boolean"},
+        "queried_name": {"type": "string"},
+        "note": {"type": "string"},
+        "reason": {"type": "string"},
+        "error": {"type": "string"}
+      }
+    },
+    "DNSAddresses": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["v4", "v6"],
+      "properties": {
+        "v4": {"type": "array", "items": {"$ref": "#/$defs/DNSAddress"}},
+        "v6": {"type": "array", "items": {"$ref": "#/$defs/DNSAddress"}}
+      }
+    },
+    "DNSAddress": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["ip", "ttl"],
+      "properties": {
+        "ip": {"type": "string"},
+        "ttl": {"type": ["integer", "null"], "description": "Seconds. Null when the resolver did not report a TTL."}
+      }
+    },
+    "DNSQuery": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["type", "rcode", "class", "duration_us", "resolver", "error"],
+      "properties": {
+        "type": {"type": "string"},
+        "rcode": {"type": "string"},
+        "class": {"type": "string"},
+        "duration_us": {"type": "integer", "minimum": 0},
+        "resolver": {"type": "string"},
+        "error": {"type": "string"}
+      }
+    },
+    "TCPDetails": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["port", "winner", "grace_us", "attempts", "reason", "error"],
+      "properties": {
+        "port": {"type": "string"},
+        "winner": {"type": "string"},
+        "grace_us": {"type": "integer", "minimum": 0},
+        "attempts": {"type": "array", "items": {"$ref": "#/$defs/TCPAttempt"}},
+        "reason": {"type": "string"},
+        "error": {"type": "string"}
+      }
+    },
+    "TCPAttempt": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["family", "address", "outcome", "duration_us", "error"],
+      "properties": {
+        "family": {"type": "string"},
+        "address": {"type": "string"},
+        "outcome": {"type": "string"},
+        "duration_us": {"type": "integer", "minimum": 0},
+        "error": {"type": "string"}
+      }
+    },
+    "TLSDetails": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["protocol", "cipher", "alpn", "certificates", "class", "insecure", "days_to_expiry", "reason", "error"],
+      "properties": {
+        "protocol": {"type": "string"},
+        "cipher": {"type": "string"},
+        "alpn": {"type": "string"},
+        "certificates": {"type": "array", "items": {"$ref": "#/$defs/TLSCert"}},
+        "class": {"type": "string"},
+        "insecure": {"type": "boolean"},
+        "days_to_expiry": {"type": ["integer", "null"]},
+        "reason": {"type": "string"},
+        "error": {"type": "string"}
+      }
+    },
+    "TLSCert": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["subject", "issuer", "sans", "not_before", "not_after", "key_type", "key_size", "signature_algorithm", "fingerprint_sha256", "aia"],
+      "properties": {
+        "subject": {"type": "string"},
+        "issuer": {"type": "string"},
+        "sans": {"type": "array", "items": {"type": "string"}},
+        "not_before": {"type": "string"},
+        "not_after": {"type": "string"},
+        "key_type": {"type": "string"},
+        "key_size": {"type": "integer"},
+        "signature_algorithm": {"type": "string"},
+        "fingerprint_sha256": {"type": "string"},
+        "aia": {"type": "boolean"}
+      }
+    },
+    "HTTPDetails": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["status_code", "ttfb_us", "total_us", "protocol", "method", "hops", "headers", "date", "downgrade", "insecure_tls", "proxy_note", "proxy_env", "reason", "error"],
+      "properties": {
+        "status_code": {"type": "integer"},
+        "ttfb_us": {"type": "integer", "minimum": 0},
+        "total_us": {"type": "integer", "minimum": 0},
+        "protocol": {"type": "string"},
+        "method": {"type": "string"},
+        "hops": {"type": "array", "items": {"$ref": "#/$defs/HTTPHop"}},
+        "headers": {"type": "array", "items": {"$ref": "#/$defs/HTTPHeader"}},
+        "date": {"type": ["object", "null"]},
+        "downgrade": {"type": "boolean"},
+        "insecure_tls": {"type": "boolean"},
+        "proxy_note": {"type": "string"},
+        "proxy_env": {"type": "array", "items": {"type": "string"}},
+        "reason": {"type": "string"},
+        "error": {"type": "string"}
+      }
+    },
+    "HTTPHop": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["status", "url", "dns_us", "connect_us", "tls_us", "ttfb_us", "reused", "tls_note"],
+      "properties": {
+        "status": {"type": "integer"},
+        "url": {"type": "string"},
+        "dns_us": {"type": "integer", "minimum": 0},
+        "connect_us": {"type": "integer", "minimum": 0},
+        "tls_us": {"type": "integer", "minimum": 0},
+        "ttfb_us": {"type": "integer", "minimum": 0},
+        "reused": {"type": "boolean"},
+        "tls_note": {"type": "string"}
+      }
+    },
+    "HTTPHeader": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["name", "value"],
+      "properties": {
+        "name": {"type": "string"},
+        "value": {"type": "string"}
+      }
+    },
+    "HTTPDate": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["date", "skew_us", "skewed"],
+      "properties": {
+        "date": {"type": "string"},
+        "skew_us": {"type": "integer"},
+        "skewed": {"type": "boolean"}
+      }
+    }
+  }
+}

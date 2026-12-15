@@ -1,0 +1,8 @@
+NETDIAG - Diagnostic Report
+Target: nxdomain.test
+[FAIL] DNS Resolution    NXDOMAIN: name does not exist
+[SKIP] TCP Connectivity  skipped: dns failed
+[SKIP] TLS Handshake     skipped: tcp skipped
+[SKIP] HTTP Response     skipped: tcp skipped
+From this host, the name does not exist (NXDOMAIN).
+Next: Check the spelling and which resolver answered. This tool queries the host as written and does not apply a search domain.

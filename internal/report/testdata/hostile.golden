@@ -1,0 +1,11 @@
+NETDIAG - Diagnostic Report
+Target: api.example.com
+URL: https://api.example.com/ok[2J]0;ownedevilline
+[PASS] DNS Resolution    A record resolved (12ms)
+[PASS] TCP Connectivity  port 443 reachable (31ms)
+[PASS] TLS Handshake     certificate valid (48ms)
+    certificate: subject=ok[2J]0;ownedevilline issuer=CN=root sha256=ab
+[WARN] HTTP Response     ok[2J]0;ownedevilline AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...
+    header: Server: ok[2J]0;ownedevilline
+From this host, the HTTP phase finished without an outcome code.
+Next: Read the HTTP row.

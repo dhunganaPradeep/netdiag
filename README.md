@@ -1,0 +1,132 @@
+# netdiag
+
+Support engineers run `netdiag check <url>` when a customer says a host is down and the usual checks disagree. The tool walks DNS, TCP, TLS, and HTTP on this machine and prints where the attempt stopped, with a short diagnosis at the end. Each step is PASS, WARN, FAIL, or SKIP.
+
+## Install
+
+Go 1.27 or newer. The language floor is 1.22.
+
+```bash
+go install github.com/dhunganapradeep/netdiag/cmd/netdiag@latest
+netdiag version
+```
+
+`go install` prints the module version. A release archive prints the tag, because the release build passes it in with `-ldflags`.
+
+Release archives are attached to the GitHub release for a `v*` tag. The names are `netdiag_<tag>_<os>_<arch>.tar.gz`, or `.zip` on Windows, plus `SHA256SUMS`. Linux, macOS, and Windows are built for amd64 and arm64.
+
+```bash
+curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.1.0/SHA256SUMS
+curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.1.0/netdiag_v0.1.0_linux_amd64.tar.gz
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf netdiag_v0.1.0_linux_amd64.tar.gz
+```
+
+The image is `ghcr.io/dhunganapradeep/netdiag:<tag>` for linux/amd64 and linux/arm64.
+
+```bash
+docker pull ghcr.io/dhunganapradeep/netdiag:v0.1.0
+docker run --rm ghcr.io/dhunganapradeep/netdiag:v0.1.0 version
+```
+
+From a checkout:
+
+```bash
+make build
+./netdiag version
+make check
+```
+
+`make build` is static: `CGO_ENABLED=0`, `-trimpath`, and `-ldflags "-s -w"`. `make check` is gofmt, golangci-lint, and `go test -race`.
+
+## Quick start
+
+This report is a real run against the fault server's `dns-nxdomain` name. The resolver address and the CA file come from that server's manifest, and they change every start. `make e2e` and `make demo` use the same server.
+
+```text
+NETDIAG - Diagnostic Report
+Target: nxdomain.test
+[FAIL] DNS Resolution    NXDOMAIN: name does not exist
+[SKIP] TCP Connectivity  skipped: dns failed
+[SKIP] TLS Handshake     skipped: tcp skipped
+[SKIP] HTTP Response     skipped: tcp skipped
+From this host, the name does not exist (NXDOMAIN).
+Next: Check the spelling and which resolver answered. This tool queries the host as written and does not apply a search domain.
+```
+
+The same check of `https://ok.test:<port>/` with that server's CA came back all PASS, exit 0, with the diagnosis "From this host, no fault was detected over the first address of each family."
+
+## How to read a report
+
+Read the paragraph under the rows. A SKIP row did not run. The page for each code, the exit rules, and what a warning means is [docs/interpreting-failures.md](docs/interpreting-failures.md).
+
+Color is on only when stdout is a terminal, `NO_COLOR` is unset or empty, and `--no-color` was not passed. Windows stays plain. `--json` writes one document to stdout and leaves stderr empty. Usage errors still go to stderr and exit 64. `--pretty` indents the document and is a usage error without `--json`. Ctrl-C prints the rows that finished and exits 130 unless a phase already failed. In `--json` that document has `"interrupted": true`.
+
+## Flags
+
+```text
+--timeout duration          per-phase timeout (default 5s)
+--overall-timeout duration  overall timeout (default 30s)
+--dns-server ip[:port]      DNS resolver IP (default /etc/resolv.conf)
+--json                      print the JSON report on stdout
+--pretty                    indent the JSON report (requires --json)
+--insecure                  report certificate errors as warnings
+--cacert file               PEM CA file that replaces the system trust store
+--method GET|HEAD           HTTP method (default GET)
+-H, --header Name: value    request header (repeatable)
+--max-redirects n           redirects to follow (default 10)
+--no-follow                 stop at the first response
+-v, --verbose               show certificate chain, hops, and headers
+--no-color                  disable color even on a terminal
+--show-query                print query values (token shapes are still redacted)
+```
+
+`--timeout` is the budget for each phase. The HTTP budget covers the whole redirect chain. `--overall-timeout` is the hard bound for the run. `--dns-server` is one resolver IP, port 53 if omitted. `--cacert` replaces the system trust store. `--insecure` still verifies the certificate; a failure becomes a warning and is named in the report, including on a later redirect hop. `--show-query` prints a banner. Query values are removed unless the key is `page`, `limit`, `offset`, `sort`, `format`, `lang`, or `locale`.
+
+## Exit codes
+
+- 0: every phase that ran passed.
+- 1: at least one warning, and no failure. HTTP 4xx and 5xx are warnings, because the server answered.
+- 2: at least one phase failed.
+- 64: usage error. `--pretty` without `--json` is a usage error. `--json` itself is not.
+- 130: the run was cancelled and no phase failed for another reason. The JSON status is `INCOMPLETE`. A phase that already failed stays exit 2.
+
+SKIP does not change the code.
+
+## JSON
+
+`--json` prints schema version 1. Durations are integer microseconds (`duration_us` and the other `*_us` fields). `skew_us` is signed. All four phases are present, including SKIP. `details` is a typed object. The field list is [docs/schema/report.v1.json](docs/schema/report.v1.json).
+
+This is `jq` against the NXDOMAIN run above:
+
+```bash
+netdiag check --json --dns-server 127.0.0.1:5353 --cacert ca.pem \
+  https://nxdomain.test/health > report.json
+status=$?
+jq -r '.diagnosis.code, .diagnosis.primary' report.json
+jq -r '.phases[] | select(.status == "FAIL" or .status == "WARN" or .status == "SKIP") | "\(.name) \(.status) \(.code)"' report.json
+exit "$status"
+```
+
+```text
+dns.nxdomain
+From this host, the name does not exist (NXDOMAIN).
+dns FAIL dns.nxdomain
+tcp SKIP tcp.skipped
+tls SKIP tls.skipped
+http SKIP http.skipped
+```
+
+A pipeline swallows the exit code unless `pipefail` is set. Controls and bidi marks are removed before the document is written.
+
+## Demo
+
+[demo/README.md](demo/README.md) describes `make demo`. It needs Docker and `jq`. `make check` does not use Docker. The fault server is hostile on purpose. The compose file does not publish it on the host.
+
+## What netdiag does not check
+
+It does not check revocation. It does not read the hosts file, and it does not apply `resolv.conf` search domains or `ndots`. TCP dials the first address of each family and leaves the rest on the DNS row. The result is what this host saw on this run.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

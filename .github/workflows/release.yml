@@ -1,0 +1,123 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  binaries:
+    name: binaries
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - name: Build archives and create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          module="github.com/dhunganapradeep/netdiag"
+          stage="${RUNNER_TEMP}/dist"
+          mkdir -p "$stage"
+          for spec in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            goos="${spec%%/*}"
+            goarch="${spec##*/}"
+            name="netdiag_${tag}_${goos}_${goarch}"
+            dir="${stage}/${name}"
+            mkdir -p "$dir"
+            bin="netdiag"
+            if [ "$goos" = "windows" ]; then
+              bin="netdiag.exe"
+            fi
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath \
+              -ldflags "-s -w -X ${module}/internal/app.Version=${tag}" \
+              -o "${dir}/${bin}" ./cmd/netdiag
+            cp LICENSE "${dir}/LICENSE"
+            if [ "$goos" = "windows" ]; then
+              (cd "$stage" && zip -qr "${name}.zip" "$name")
+            else
+              tar -C "$stage" -czf "${stage}/${name}.tar.gz" "$name"
+            fi
+          done
+          (
+            cd "$stage"
+            sha256sum netdiag_"${tag}"_*.tar.gz netdiag_"${tag}"_*.zip > SHA256SUMS
+          )
+          # v0.1.0-rc.1 is a prerelease. A stable tag has no hyphen.
+          release_flags=()
+          case "$tag" in
+            *-*) release_flags+=(--prerelease) ;;
+          esac
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$tag" \
+            --notes "netdiag ${tag}" \
+            "${release_flags[@]}" \
+            "${stage}/netdiag_${tag}_"*.tar.gz \
+            "${stage}/netdiag_${tag}_"*.zip \
+            "${stage}/SHA256SUMS"
+
+  image:
+    name: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ghcr.io/dhunganapradeep/netdiag:${{ github.ref_name }}
+
+  install:
+    name: go install
+    needs: binaries
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - name: Install the tagged module
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          bin="$(go env GOPATH)/bin/netdiag"
+          ok=0
+          for _ in 1 2 3 4 5 6; do
+            if go install "github.com/dhunganapradeep/netdiag/cmd/netdiag@${tag}"; then
+              ok=1
+              break
+            fi
+            sleep 20
+          done
+          if [ "$ok" != 1 ]; then
+            echo "go install did not succeed"
+            exit 1
+          fi
+          "$bin" version

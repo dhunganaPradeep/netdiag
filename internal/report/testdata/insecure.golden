@@ -1,0 +1,11 @@
+NETDIAG - Diagnostic Report
+Target: api.example.com
+WARNING: --insecure is set; certificate verification failures are reported as warnings
+[PASS] DNS Resolution    A record resolved; no AAAA record (12ms)
+[PASS] TCP Connectivity  port 443 reachable (31ms)
+[WARN] TLS Handshake     would fail without --insecure: certificate expired (48ms)
+[WARN] HTTP Response     200 OK; would fail without --insecure: certificate expired (80ms)
+From this host, a later hop's certificate failed verification and --insecure kept the request going.
+Next: Check the certificate on that hop. This run did not establish trust for it.
+Also noteworthy:
+- From this host, certificate verification was not enforced (--insecure). Without that flag, the certificate is expired. Check the clock on this machine.

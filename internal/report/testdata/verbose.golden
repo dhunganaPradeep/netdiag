@@ -1,0 +1,40 @@
+NETDIAG - Diagnostic Report
+Target: api.example.com
+URL: https://REDACTED@api.example.com/v1?page=1
+[PASS] DNS Resolution    A record resolved; no AAAA record (12ms)
+    queried: api.example.com
+    resolver: 192.0.2.53
+    A: 192.0.2.10 ttl=60
+    cname: cdn.example.com
+    query: A ok NOERROR 4ms via 192.0.2.53
+[WARN] TCP Connectivity  IPv6 timed out, IPv4 reachable (31ms)
+    port: 443
+    winner: v4
+    grace: 250ms
+    v6 2001:db8::10:443 timeout 250ms
+    v4 192.0.2.10:443 connected 31ms
+[PASS] TLS Handshake     certificate valid, expires in 61d (48ms)
+    protocol: TLS 1.3
+    cipher: TLS_AES_128_GCM_SHA256
+    alpn: h2
+    class: valid
+    certificate: subject=CN=api.example.com issuer=CN=Example Root not_before=2026-06-01T00:00:00Z not_after=2026-08-01T00:00:00Z sha256=abcd sans=api.example.com
+[WARN] HTTP Response     503 Service Unavailable (210ms)
+    method: GET
+    protocol: HTTP/1.1
+    status: 503
+    ttfb: 20ms
+    downgrade: https to http
+    hop 1: 503 https://api.example.com/v1?page=1 dns=0ms connect=0ms tls=0ms ttfb=20ms reused
+    header: Server: example
+    date: 2026-06-01T00:00:05Z skewed 5000ms
+    note: netdiag connected directly; HTTP_PROXY is set and was not used
+    error: upstream reset
+From this host, DNS and TLS succeeded. The endpoint returned a server error.
+Next: check upstream application and server logs.
+Also noteworthy:
+- From this host, the first IPv6 address timed out and IPv4 connected.
+- From this host, a redirect left HTTPS for cleartext HTTP.
+Observations:
+- HTTP_PROXY is set. netdiag connected directly; the customer's client may use a proxy.
+- The local clock is ahead of the server by 5s.

@@ -1,0 +1,81 @@
+# Demo network. No service sets `ports`: the fault server is hostile and
+# must not be published on the host. `expose` documents the DNS port only.
+# Scenario ports are ephemeral and stay on this network.
+name: netdiag-demo
+
+services:
+  faults:
+    image: netdiag-faults:demo
+    build:
+      context: .
+      dockerfile: Dockerfile.faults
+      args:
+        VERSION: ${VERSION:-dev}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /run
+      - /tmp
+      - /var
+    volumes:
+      - certs:/data
+    expose:
+      - "5353/tcp"
+      - "5353/udp"
+    networks:
+      demo:
+        ipv4_address: 172.28.90.10
+    command:
+      - --addr=0.0.0.0
+      - --allow-nonlocal
+      - --advertise-ip=172.28.90.10
+      - --dns-port=5353
+      - --packet-drop
+      - --cacert=/data/ca.pem
+      - --manifest=/data/manifest
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q '^dns[[:space:]]' /data/manifest"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+      start_period: 2s
+
+  netdiag:
+    image: netdiag:demo
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${VERSION:-dev}
+    cap_drop:
+      - ALL
+    read_only: true
+    user: "65532:65532"
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - certs:/data:ro
+    networks:
+      demo:
+        ipv4_address: 172.28.90.20
+    depends_on:
+      faults:
+        condition: service_healthy
+    entrypoint: ["/netdiag"]
+    command: ["version"]
+
+networks:
+  demo:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.90.0/24
+          gateway: 172.28.90.1
+
+volumes:
+  certs:
