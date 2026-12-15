@@ -1,0 +1,10 @@
+NETDIAG - Diagnostic Report
+Target: ok.test
+[PASS] DNS Resolution    A record resolved; no AAAA record
+[PASS] TCP Connectivity  IPv4 reachable (Xms)
+[PASS] TLS Handshake     certificate valid, expires in Nd
+[PASS] HTTP Response     200 OK (Xms)
+From this host, no fault was detected over the first address of each family.
+Next: Run netdiag from the customer's network.
+Next: Check the client's proxy, DNS, and TLS configuration.
+Next: An intermittent fault can depend on an address this run did not dial.

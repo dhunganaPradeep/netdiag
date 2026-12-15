@@ -1,0 +1,8 @@
+NETDIAG - Diagnostic Report
+Target: missing.example
+[FAIL] DNS Resolution    NXDOMAIN: name does not exist (12ms)
+[SKIP] TCP Connectivity  skipped: dns failed
+[SKIP] TLS Handshake     skipped: tcp skipped
+[SKIP] HTTP Response     skipped: tls skipped
+From this host, the name does not exist (NXDOMAIN).
+Next: Check the spelling and which resolver answered. This tool queries the host as written and does not apply a search domain.

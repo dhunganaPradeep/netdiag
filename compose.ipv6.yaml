@@ -1,0 +1,36 @@
+# Opt-in IPv6 profile. Linux-oriented. Docker Desktop's IPv6 support is flaky,
+# so the default compose file does not load this one.
+#   docker compose -f compose.yaml -f compose.ipv6.yaml --profile ipv6 up
+# The ULA is fdad:9::/64. ip6tables DROP applies only to the broken-IPv6
+# scenario's port.
+networks:
+  demo:
+    enable_ipv6: true
+    # Compose replaces ipam.config. Repeat the IPv4 subnet or the merge drops it.
+    ipam:
+      config:
+        - subnet: 172.28.90.0/24
+          gateway: 172.28.90.1
+        - subnet: fdad:9::/64
+          gateway: fdad:9::1
+
+services:
+  faults:
+    profiles: ["ipv6"]
+    networks:
+      demo:
+        ipv6_address: fdad:9::10
+    command:
+      - --addr=0.0.0.0
+      - --allow-nonlocal
+      - --advertise-ip=172.28.90.10
+      - --advertise-ip6=fdad:9::10
+      - --dns-port=5353
+      - --packet-drop
+      - --cacert=/data/ca.pem
+      - --manifest=/data/manifest
+  netdiag:
+    profiles: ["ipv6"]
+    networks:
+      demo:
+        ipv6_address: fdad:9::20

@@ -1,0 +1,9 @@
+NETDIAG - Diagnostic Report
+Target: s503.test
+[PASS] DNS Resolution    A record resolved; no AAAA record
+[PASS] TCP Connectivity  IPv4 reachable (Xms)
+[PASS] TLS Handshake     certificate valid, expires in Nd
+[WARN] HTTP Response     503 Service Unavailable; retry-after: 30 (Xms)
+From this host, DNS, TCP and TLS succeeded. The endpoint returned a server error.
+Next: check upstream application and server logs.
+Next: Wait before retrying; the server sent Retry-After.

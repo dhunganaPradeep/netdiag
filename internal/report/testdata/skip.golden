@@ -1,0 +1,10 @@
+NETDIAG - Diagnostic Report
+Target: 127.0.0.1
+[SKIP] DNS Resolution    skipped: target is an IP literal
+[PASS] TCP Connectivity  port 80 reachable (4ms)
+[SKIP] TLS Handshake     skipped: target is http
+[PASS] HTTP Response     200 OK (15ms)
+From this host, no fault was detected over the first address of each family.
+Next: Run netdiag from the customer's network.
+Next: Check the client's proxy, DNS, and TLS configuration.
+Next: An intermittent fault can depend on an address this run did not dial.

@@ -1,0 +1,13 @@
+.git
+.github
+.cursor
+.tools
+bin
+dist
+coverage.out
+coverage.html
+*.exe
+*.test
+*.out
+netdiag
+netdiag.exe

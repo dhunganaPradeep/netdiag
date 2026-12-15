@@ -1,0 +1,8 @@
+NETDIAG - Diagnostic Report
+Target: api.example.com
+[PASS] DNS Resolution    A record resolved; no AAAA record (12ms)
+[PASS] TCP Connectivity  port 443 reachable (31ms)
+[PASS] TLS Handshake     certificate valid, expires in 61d (48ms)
+[WARN] HTTP Response     503 Service Unavailable (210ms)
+From this host, DNS, TCP and TLS succeeded. The endpoint returned a server error.
+Next: check upstream application and server logs.
