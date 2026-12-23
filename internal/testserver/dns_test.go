@@ -17,6 +17,9 @@ import (
 
 func TestBlackholeOnly(t *testing.T) {
 	addr, stop, err := listenBlackhole()
+	if errors.Is(err, errBlackholeUnsupported) {
+		t.Skip(err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,10 +1,13 @@
 # netdiag
 
+[![ci](https://github.com/dhunganaPradeep/netdiag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dhunganaPradeep/netdiag/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Support engineers run `netdiag check <url>` when a customer says a host is down and the usual checks disagree. The tool walks DNS, TCP, TLS, and HTTP on this machine and prints where the attempt stopped, with a short diagnosis at the end. Each step is PASS, WARN, FAIL, or SKIP.
 
 ## Install
 
-Go 1.27 or newer. The language floor is 1.22.
+Go 1.27 or newer.
 
 ```bash
 go install github.com/dhunganapradeep/netdiag/cmd/netdiag@latest
@@ -61,6 +64,15 @@ The same check of `https://ok.test:<port>/` with that server's CA came back all 
 Read the paragraph under the rows. A SKIP row did not run. The page for each code, the exit rules, and what a warning means is [docs/interpreting-failures.md](docs/interpreting-failures.md).
 
 Color is on only when stdout is a terminal, `NO_COLOR` is unset or empty, and `--no-color` was not passed. Windows stays plain. `--json` writes one document to stdout and leaves stderr empty. Usage errors still go to stderr and exit 64. `--pretty` indents the document and is a usage error without `--json`. Ctrl-C prints the rows that finished and exits 130 unless a phase already failed. In `--json` that document has `"interrupted": true`.
+
+## Using it on a support ticket
+
+1. Run `netdiag check <url>` on your machine, then ask the customer to run the same command on theirs. Each report only describes the host that ran it.
+2. Compare the diagnosis paragraphs. A failure only on the customer's side points at their DNS, route, proxy, or trust store. The same failure on both points at the service.
+3. Attach the output of `netdiag check --json --pretty <url>` to the ticket. Its `diagnosis.code` is a stable value to search or group tickets by.
+4. Look the code up in [docs/interpreting-failures.md](docs/interpreting-failures.md) for what to check next.
+
+Cookies, credentials, token shapes, and most query values are redacted. Hostnames, IP addresses, and URL paths are not, so read a report before posting it publicly.
 
 ## Flags
 
@@ -126,6 +138,10 @@ A pipeline swallows the exit code unless `pipefail` is set. Controls and bidi ma
 ## What netdiag does not check
 
 It does not check revocation. It does not read the hosts file, and it does not apply `resolv.conf` search domains or `ndots`. TCP dials the first address of each family and leaves the rest on the DNS row. The result is what this host saw on this run.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report a vulnerability as [SECURITY.md](SECURITY.md) describes, not in a public issue.
 
 ## License
 

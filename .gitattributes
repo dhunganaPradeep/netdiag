@@ -1,0 +1,2 @@
+# Goldens and docs are compared byte for byte, so Windows must check out LF too.
+* text=auto eol=lf

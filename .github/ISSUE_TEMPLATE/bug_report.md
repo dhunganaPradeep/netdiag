@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: A wrong diagnosis, a leaked secret, or a crash
+about: A wrong diagnosis or a crash. Report a leaked secret privately, as SECURITY.md describes.
 title: ""
 labels: ""
 ---
@@ -8,6 +8,10 @@ labels: ""
 ## What you ran
 
 The command, with secrets removed. Include the exit code.
+
+## Version and platform
+
+The output of `netdiag version`, and the operating system.
 
 ## What you expected
 

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net"
+	"os"
 	"syscall"
 	"testing"
 	"time"
@@ -60,6 +61,9 @@ func TestClassifyReset(t *testing.T) {
 	cases := []error{
 		&net.OpError{Op: "read", Err: syscall.ECONNRESET},
 		&net.OpError{Op: "read", Err: syscall.Errno(10054)},
+		&net.OpError{Op: "write", Err: os.NewSyscallError("write", syscall.EPIPE)},
+		&net.OpError{Op: "write", Err: syscall.ECONNABORTED},
+		&net.OpError{Op: "write", Err: syscall.Errno(10053)},
 	}
 	for _, err := range cases {
 		class, summary := classifyHandshake(err)

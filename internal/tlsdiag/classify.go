@@ -65,8 +65,10 @@ const (
 	// The HTTP phase looks for this prefix on a later hop, because the TLS row
 	// describes only the original target.
 	InsecureSummaryPrefix = "would fail without --insecure: "
-	// wsaEConnReset is the Winsock code a real dial returns. It is not syscall.ECONNRESET.
-	wsaEConnReset = syscall.Errno(10054)
+	// Winsock codes a real connection returns. They are not syscall.ECONNRESET
+	// and syscall.ECONNABORTED, which are invented values on Windows.
+	wsaEConnAborted = syscall.Errno(10053)
+	wsaEConnReset   = syscall.Errno(10054)
 )
 
 var errNoCert = errors.New("server sent no certificate")
@@ -338,12 +340,19 @@ func remoteAlert(err error) (string, bool) {
 	return "", false
 }
 
+// isReset reports that the peer tore the connection down. A read sees a reset.
+// A write that loses the race with the reset sees a broken pipe or an abort.
 func isReset(err error) bool {
 	var errno syscall.Errno
 	if !errors.As(err, &errno) {
 		return false
 	}
-	return errno == syscall.ECONNRESET || errno == wsaEConnReset
+	switch errno {
+	case syscall.ECONNRESET, syscall.EPIPE, syscall.ECONNABORTED, wsaEConnReset, wsaEConnAborted:
+		return true
+	default:
+		return false
+	}
 }
 
 func hostnameSummary(leaf *x509.Certificate) string {
