@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -306,6 +307,11 @@ func TestCanary(t *testing.T) {
 func TestRunJSON(t *testing.T) {
 	t.Parallel()
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Windows can serve a loopback request within one clock tick. Reply
+		// after the clock moves, so the phase has a duration on every system.
+		for start := time.Now(); time.Since(start) <= 0; {
+			runtime.Gosched()
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(ok.Close)
