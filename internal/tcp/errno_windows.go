@@ -11,6 +11,7 @@ import (
 // syscall.ECONNREFUSED constants are a different numeric range.
 const (
 	wsaENetUnreach  syscall.Errno = 10051
+	wsaEConnReset   syscall.Errno = 10054
 	wsaETimedout    syscall.Errno = 10060
 	wsaEConnRefused syscall.Errno = 10061
 	wsaEHostUnreach syscall.Errno = 10065
@@ -22,7 +23,7 @@ func classifyErrno(err error) (string, bool) {
 		return "", false
 	}
 	switch errno {
-	case syscall.ECONNREFUSED, wsaEConnRefused:
+	case syscall.ECONNREFUSED, wsaEConnRefused, syscall.ECONNRESET, wsaEConnReset:
 		return OutcomeRefused, true
 	case syscall.ETIMEDOUT, wsaETimedout:
 		return OutcomeTimeout, true

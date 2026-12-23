@@ -13,7 +13,7 @@ func classifyErrno(err error) (string, bool) {
 		return "", false
 	}
 	switch errno {
-	case syscall.ECONNREFUSED:
+	case syscall.ECONNREFUSED, syscall.ECONNRESET:
 		return OutcomeRefused, true
 	case syscall.ETIMEDOUT:
 		return OutcomeTimeout, true

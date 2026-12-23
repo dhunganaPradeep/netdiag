@@ -9,8 +9,12 @@ permissions:
   contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   binaries:
     name: binaries
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -57,10 +61,16 @@ jobs:
           case "$tag" in
             *-*) release_flags+=(--prerelease) ;;
           esac
+          # The notes are this version's changelog section, when there is one.
+          notes="${RUNNER_TEMP}/notes.md"
+          awk -v h="## [${tag#v}]" 'index($0, h) == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > "$notes"
+          if [ ! -s "$notes" ]; then
+            echo "netdiag ${tag}" > "$notes"
+          fi
           gh release create "$tag" \
             --repo "$GITHUB_REPOSITORY" \
             --title "$tag" \
-            --notes "netdiag ${tag}" \
+            --notes-file "$notes" \
             "${release_flags[@]}" \
             "${stage}/netdiag_${tag}_"*.tar.gz \
             "${stage}/netdiag_${tag}_"*.zip \
@@ -68,6 +78,7 @@ jobs:
 
   image:
     name: image
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: read

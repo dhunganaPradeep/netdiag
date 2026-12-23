@@ -28,7 +28,8 @@ func TestClassifyErrno(t *testing.T) {
 		{name: "timeout", err: errnoOp(syscall.ETIMEDOUT), want: OutcomeTimeout},
 		{name: "network unreachable", err: netUnreachErr(), want: OutcomeNetworkUnreachable},
 		{name: "host unreachable", err: hostUnreachErr(), want: OutcomeHostUnreachable},
-		{name: "other", err: errnoOp(syscall.ECONNRESET), want: OutcomeOther},
+		{name: "reset", err: errnoOp(syscall.ECONNRESET), want: OutcomeRefused},
+		{name: "other", err: errnoOp(syscall.EACCES), want: OutcomeOther},
 		{name: "bare refused", err: syscall.ECONNREFUSED, want: OutcomeRefused},
 	}
 	for _, tt := range tests {

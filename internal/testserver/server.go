@@ -284,7 +284,7 @@ func Start(ctx context.Context, opt Options) (*Server, error) {
 		_ = httpsSrv.Shutdown(shut)
 		_ = plainSrv.Shutdown(shut)
 	})
-	serveRaw(ctx, listeners["reset"], resetNow)
+	serveRaw(ctx, listeners["reset"], resetAfterConnect)
 	serveRaw(ctx, listeners["alert"], writeAlert)
 	serveRaw(ctx, listeners["plain"], writePlainHTTP)
 	serveRaw(ctx, listeners["reseths"], resetAfterRead)
@@ -656,6 +656,15 @@ func serveRaw(ctx context.Context, ln net.Listener, handle func(net.Conn)) {
 	}()
 }
 
+// connectSettle lets the client's connect call return before the reset.
+// On macOS a reset that arrives sooner fails the connect itself.
+const connectSettle = 50 * time.Millisecond
+
+func resetAfterConnect(conn net.Conn) {
+	time.Sleep(connectSettle)
+	resetNow(conn)
+}
+
 func resetNow(conn net.Conn) {
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetLinger(0)
@@ -683,11 +692,23 @@ func stallConn(ctx context.Context, conn net.Conn) {
 }
 
 func writeAlert(conn net.Conn) {
-	defer func() { _ = conn.Close() }()
-	_, _ = conn.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x0a})
+	replyAndClose(conn, []byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x0a})
 }
 
 func writePlainHTTP(conn net.Conn) {
+	replyAndClose(conn, []byte("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nok\n"))
+}
+
+// replyAndClose answers the client hello and reads until the client hangs up.
+// Closing with unread bytes sends a reset, and Windows then drops the reply.
+func replyAndClose(conn net.Conn, reply []byte) {
 	defer func() { _ = conn.Close() }()
-	_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nok\n")
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 4096)
+	_, _ = conn.Read(buf)
+	_, _ = conn.Write(reply)
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
+	_, _ = io.Copy(io.Discard, conn)
 }

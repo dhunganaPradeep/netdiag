@@ -19,17 +19,17 @@ netdiag version
 Release archives are attached to the GitHub release for a `v*` tag. The names are `netdiag_<tag>_<os>_<arch>.tar.gz`, or `.zip` on Windows, plus `SHA256SUMS`. Linux, macOS, and Windows are built for amd64 and arm64.
 
 ```bash
-curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.1.0/SHA256SUMS
-curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.1.0/netdiag_v0.1.0_linux_amd64.tar.gz
+curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.2.0/SHA256SUMS
+curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.2.0/netdiag_v0.2.0_linux_amd64.tar.gz
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf netdiag_v0.1.0_linux_amd64.tar.gz
+tar -xzf netdiag_v0.2.0_linux_amd64.tar.gz
 ```
 
 The image is `ghcr.io/dhunganapradeep/netdiag:<tag>` for linux/amd64 and linux/arm64.
 
 ```bash
-docker pull ghcr.io/dhunganapradeep/netdiag:v0.1.0
-docker run --rm ghcr.io/dhunganapradeep/netdiag:v0.1.0 version
+docker pull ghcr.io/dhunganapradeep/netdiag:v0.2.0
+docker run --rm ghcr.io/dhunganapradeep/netdiag:v0.2.0 version
 ```
 
 From a checkout:
