@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/USERNAME/netdiag/schema/report.v1.json",
+  "$id": "https://github.com/dhunganapradeep/netdiag/schema/report.v1.json",
   "title": "netdiag report v1",
-  "description": "One netdiag check. schema_version stays 1 when a field or a code is added. Renaming or removing a field or a code bumps it. Consumers must ignore unknown fields. Every duration is an integer microsecond count with a _us suffix, truncated toward zero. Phase clocks are never negative. skew_us is signed. Remote strings have controls and bidi marks removed and are capped at 256 runes. status INCOMPLETE means the run was cancelled and no phase failed.",
+  "description": "One netdiag check. With --file, stdout is one of these documents per line. schema_version stays 1 when a field or a code is added. Renaming or removing a field or a code bumps it. Consumers must ignore unknown fields. Every duration is an integer microsecond count with a _us suffix, truncated toward zero. Phase clocks are never negative. skew_us is signed. Remote strings have controls and bidi marks removed and are capped at 256 runes. status INCOMPLETE means the run was cancelled and no phase failed.",
   "$ref": "#/$defs/Document",
   "$defs": {
     "Document": {
@@ -16,7 +16,7 @@
         "target": {"$ref": "#/$defs/Target"},
         "host": {"$ref": "#/$defs/Host"},
         "options": {"$ref": "#/$defs/Options"},
-        "exit_code": {"type": "integer"},
+        "exit_code": {"type": "integer", "description": "The exit code for this URL. With --file the process exits with the worst one."},
         "status": {"type": "string", "enum": ["PASS", "WARN", "FAIL", "INCOMPLETE"]},
         "interrupted": {"type": "boolean"},
         "phases": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/$defs/Phase"}},

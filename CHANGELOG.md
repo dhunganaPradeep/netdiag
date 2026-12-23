@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+- `netdiag check --file urls.txt` checks one URL per line, and `--file -` reads stdin. The output is one row per URL and a closing comparison that says when every failure has the same code. `--json` prints one document per line.
+- One lost packet no longer reports a healthy address. TCP waits at least 1.5s for the other addresses, was 250ms, and TLS waits 2s, was 1s. In 0.2.0 this caused occasional `tcp.partial` warnings on healthy sites with many addresses.
+- `--overall-timeout` applies to each URL.
+- The JSON schema `$id` names this repository. It had a placeholder.
+
 ## [0.2.0] - 2026-12-23
 
 First stable release. Version 0.1.0 was only published as a release candidate.

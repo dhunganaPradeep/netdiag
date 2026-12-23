@@ -102,3 +102,14 @@ func BenchmarkWriteJSON(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkWriteListItem(b *testing.B) {
+	rep := redact.Apply(redact.Input{Target: "api.example.com", URL: "https://api.example.com/v1?page=1"})
+	diag := diagnose.Diagnosis{Code: "http.status_503", Primary: "From this host, the service is unavailable."}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := report.WriteListItem(io.Discard, rep, diag, check.StatusWarn, report.Options{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

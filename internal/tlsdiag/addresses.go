@@ -16,7 +16,8 @@ const (
 	// CodePartial is the TLS code when some addresses did worse than the best one.
 	CodePartial = "tls.partial"
 
-	peerWaitFloor = time.Second
+	// peerWaitFloor leaves time to resend a lost packet.
+	peerWaitFloor = 2 * time.Second
 )
 
 // AddressResult is one address's handshake.

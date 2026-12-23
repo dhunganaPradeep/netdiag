@@ -240,7 +240,7 @@ func TestGraceWindowExpiry(t *testing.T) {
 	defer cancel()
 	got := c.Run(ctx)
 	t.Cleanup(func() { _ = c.Close() })
-	want := "IPv6 no response within 250ms (not waited full timeout), IPv4 reachable (0ms)"
+	want := "IPv6 no response within 1500ms (not waited full timeout), IPv4 reachable (0ms)"
 	if got.Status != check.StatusWarn || got.Summary != want {
 		t.Fatalf("%s %q", got.Status, got.Summary)
 	}
@@ -248,10 +248,10 @@ func TestGraceWindowExpiry(t *testing.T) {
 		t.Fatalf("grace surfaced the cancel: %v", got.Err)
 	}
 	det := detOf(t, got)
-	if det.Winner != FamilyV4 || det.Grace != 250*time.Millisecond {
+	if det.Winner != FamilyV4 || det.Grace != graceFloor {
 		t.Fatalf("details %+v", det)
 	}
-	if len(det.Attempts) != 2 || det.Attempts[0].Outcome != OutcomeNoResponse || det.Attempts[0].Duration != 250*time.Millisecond {
+	if len(det.Attempts) != 2 || det.Attempts[0].Outcome != OutcomeNoResponse || det.Attempts[0].Duration != graceFloor {
 		t.Fatalf("attempts %+v", det.Attempts)
 	}
 	if len(waits) != 1 || waits[0] != graceFloor {
@@ -500,20 +500,19 @@ func TestPickWinner(t *testing.T) {
 
 func TestGraceFor(t *testing.T) {
 	t.Parallel()
-	if graceFloor != 250*time.Millisecond || graceCeil != time.Second {
+	if graceFloor != 1500*time.Millisecond || graceCeil != 3*time.Second {
 		t.Fatalf("bounds %s %s", graceFloor, graceCeil)
 	}
 	tests := []struct {
 		connect time.Duration
 		want    time.Duration
 	}{
-		{connect: 0, want: 250 * time.Millisecond},
-		{connect: 50 * time.Millisecond, want: 250 * time.Millisecond},
-		{connect: 100 * time.Millisecond, want: 300 * time.Millisecond},
-		{connect: 250 * time.Millisecond, want: 750 * time.Millisecond},
-		{connect: 400 * time.Millisecond, want: time.Second},
-		{connect: 5 * time.Second, want: time.Second},
-		{connect: -time.Millisecond, want: 250 * time.Millisecond},
+		{connect: 0, want: 1500 * time.Millisecond},
+		{connect: 500 * time.Millisecond, want: 1500 * time.Millisecond},
+		{connect: 600 * time.Millisecond, want: 1800 * time.Millisecond},
+		{connect: time.Second, want: 3 * time.Second},
+		{connect: 5 * time.Second, want: 3 * time.Second},
+		{connect: -time.Millisecond, want: 1500 * time.Millisecond},
 	}
 	for _, tt := range tests {
 		if got := graceFor(tt.connect); got != tt.want {

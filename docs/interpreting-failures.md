@@ -31,7 +31,7 @@ The diagnosis is the primary sentence. Next steps say what to open. "Also notewo
 - **64** — the command line was wrong, so no check ran. `--json` runs the check. `--pretty` without `--json` is a usage error.
 - **130** — Ctrl-C, and no phase failed on its own. JSON `status` is `INCOMPLETE`.
 
-SKIP does not change the exit code. `--insecure` prints a banner even when every phase passed. A certificate problem that `--insecure` causes the tool to accept is a warning, not a pass. That includes a later hop whose certificate failed and the original target's certificate was fine.
+SKIP does not change the exit code. With `--file` the process exits with the worst code of any URL: 2, then 130, then 1, then 0. `--insecure` prints a banner even when every phase passed. A certificate problem that `--insecure` causes the tool to accept is a warning, not a pass. That includes a later hop whose certificate failed and the original target's certificate was fine.
 
 ## Short-circuit
 
@@ -82,7 +82,7 @@ The port comes from the URL: 443 for https, 80 for http, and an explicit port wi
 
 A timeout does not prove the name is wrong (that is DNS), that the port is closed (that is a refusal), or that the host is powered off. It proves only that no handshake finished in time. Unreachable is different: some router, or this machine, actively reported that it could not forward the packet. Refusal is different again: a machine answered with a reset.
 
-Once one address connects, the others share a short grace window: at least 250ms, three times the winner's connect time, and at most 1s, and never longer than the time still left on the phase deadline. If the deadline is what stops the wait, the row says timed out. If the grace window stops it, the row says the full timeout was not used.
+Once one address connects, the others share a short grace window: three times the winner's connect time, at least 1.5s and at most 3s, and never longer than the time still left on the phase deadline. If the deadline is what stops the wait, the row says timed out. If the grace window stops it, the row says the full timeout was not used.
 
 ### No local IPv6 route
 
@@ -96,7 +96,7 @@ Three cases:
 
 ## TLS
 
-TLS uses the sockets TCP opened. It does not resolve or dial. With more than one address, every connection is handshaken at the same time and the row describes the best one. Once one succeeds, the others get at least 1s, or three times its handshake. The handshake completes even when the certificate is bad, and the chain is verified afterwards. A PASS means the chain is valid for this name and expires more than 30 days from now. It does not mean the certificate is unrevoked: OCSP and CRLs are not checked.
+TLS uses the sockets TCP opened. It does not resolve or dial. With more than one address, every connection is handshaken at the same time and the row describes the best one. Once one succeeds, the others get at least 2s, or three times its handshake. Both waits are long enough for one lost packet to be sent again. The handshake completes even when the certificate is bad, and the chain is verified afterwards. A PASS means the chain is valid for this name and expires more than 30 days from now. It does not mean the certificate is unrevoked: OCSP and CRLs are not checked.
 
 An `http://` URL is SKIP. TLS was not attempted. TCP FAIL or TCP SKIP is SKIP. TCP WARN still handshakes, on the winner.
 
@@ -554,9 +554,17 @@ The HTTP phase failed or warned without an outcome code. Read the HTTP row. The 
 
 `http-200`, `dns-nxdomain`, and `http-503` are the three human-text examples. Timings in those checks are not part of the comparison.
 
+## A list of URLs
+
+`netdiag check --file urls.txt` prints one row per URL and ends with a comparison. A row that did not pass shows its diagnosis code and sentence. Look the code up above, or run `netdiag check` on that URL for the full report.
+
+The last lines compare the results. "Every URL failed the same way" means at least two hosts failed, nothing succeeded, and every code is the same. Start with this machine: its resolver, route, proxy, or firewall. "Every failure has the same code" means other URLs did not fail, so look for something the failing hosts share, such as a certificate, a load balancer, or a network. Neither line proves a common cause. They say where to look first.
+
+A SKIP row means Ctrl-C arrived before that URL finished. URLs that had not started are listed too and were not contacted.
+
 ## JSON
 
-`--json` is the same check as the human report. stdout is one JSON document and a trailing newline. stderr is empty unless the command line was wrong or the report could not be written. `--pretty` indents with two spaces. Compact output is the default so a later batch mode can be one document per line.
+`--json` is the same check as the human report. stdout is one JSON document and a trailing newline. stderr is empty unless the command line was wrong or the report could not be written. `--pretty` indents with two spaces. With `--file`, stdout is one compact document per line, in file order, and `exit_code` in each is for that URL. The comparison is not printed, and `--pretty` is a usage error.
 
 Read `diagnosis` the same way as the sentences at the bottom of the human report. `diagnosis.code` is the primary cause (`http.status_503`, `tcp.v6_timeout`, `ok`). `diagnosis.primary` is the sentence. `next_steps` is the `Next:` lines. `secondary` is "Also noteworthy". `observations` do not change `status` or `exit_code`.
 

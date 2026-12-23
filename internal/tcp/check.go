@@ -40,8 +40,9 @@ const (
 	// MaxPerFamily is how many addresses of one family are dialed, all at once.
 	MaxPerFamily = 8
 
-	graceFloor = 250 * time.Millisecond
-	graceCeil  = time.Second
+	// graceFloor outlasts one lost SYN, which is sent again after 1s.
+	graceFloor = 1500 * time.Millisecond
+	graceCeil  = 3 * time.Second
 )
 
 // Dialer opens one TCP connection. network is tcp4 or tcp6.

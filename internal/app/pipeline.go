@@ -41,6 +41,7 @@ type constructors struct {
 	getenv func(string) string
 	notify func(context.Context) (context.Context, context.CancelFunc)
 	now    func() time.Time
+	stdin  io.Reader
 }
 
 func (c constructors) withDefaults() constructors {
@@ -67,7 +68,20 @@ func (c constructors) withDefaults() constructors {
 	if c.now == nil {
 		c.now = time.Now
 	}
+	if c.stdin == nil {
+		c.stdin = os.Stdin
+	}
 	return c
+}
+
+// runResult is one finished check, already redacted.
+type runResult struct {
+	tgt         target.Target
+	rep         redact.Report
+	diag        diagnose.Diagnosis
+	code        int
+	interrupted bool
+	ipv6Route   bool
 }
 
 func execute(parent context.Context, cfg config, stdout, stderr io.Writer, ctor constructors) int {
@@ -77,67 +91,80 @@ func execute(parent context.Context, cfg config, stdout, stderr io.Writer, ctor 
 	ctor = ctor.withDefaults()
 	ctx, stop := ctor.notify(parent)
 	defer stop()
-	var cancel context.CancelFunc
-	ctx, cancel = context.WithTimeout(ctx, nonPositive(cfg.overall))
-	defer cancel()
 
 	tgt, err := target.Parse(cfg.target)
 	if err != nil {
 		return rejectArg(stderr, err)
 	}
-	results, interrupted, ipv6Route, err := ctor.pipeline(ctx, cfg, tgt)
+	run, err := ctor.checkOne(ctx, cfg, tgt)
 	if err != nil {
-		if werr := writeLine(stderr, err.Error()); werr != nil {
-			return ExitFailure
-		}
+		_ = writeLine(stderr, err.Error())
 		return ExitFailure
 	}
-	diag := diagnose.Diagnose(diagnose.Collect(results))
-	rep := redact.Apply(redact.Input{
-		Target:    tgt.Host,
-		URL:       cfg.target,
-		Insecure:  cfg.insecure,
-		ShowQuery: cfg.showQuery,
-		Results:   results,
-	})
-	code := exitCode(results, interrupted)
 	if cfg.asJSON {
-		return writeJSON(stdout, stderr, rep, diag, report.JSONOptions{
-			Version:     reportedVersion(),
-			Now:         ctor.now(),
-			Pretty:      cfg.pretty,
-			ExitCode:    code,
-			Interrupted: interrupted,
-			Scheme:      tgt.Scheme,
-			Port:        tgt.Port,
-			IPv6Route:   ipv6Route,
-			Family:      cfg.family,
-		}, code)
+		if !writeJSON(stdout, stderr, run, cfg, ctor.now()) {
+			return ExitFailure
+		}
+		return run.code
 	}
+	if err := report.Write(stdout, run.rep, run.diag, humanOptions(cfg, stdout)); err != nil {
+		return ExitFailure
+	}
+	return run.code
+}
+
+// checkOne runs the pipeline for cfg.target under its own overall timeout.
+func (c constructors) checkOne(ctx context.Context, cfg config, tgt target.Target) (runResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, nonPositive(cfg.overall))
+	defer cancel()
+	results, interrupted, ipv6Route, err := c.pipeline(ctx, cfg, tgt)
+	if err != nil {
+		return runResult{}, err
+	}
+	return runResult{
+		tgt:  tgt,
+		diag: diagnose.Diagnose(diagnose.Collect(results)),
+		rep: redact.Apply(redact.Input{
+			Target:    tgt.Host,
+			URL:       cfg.target,
+			Insecure:  cfg.insecure,
+			ShowQuery: cfg.showQuery,
+			Results:   results,
+		}),
+		code:        exitCode(results, interrupted),
+		interrupted: interrupted,
+		ipv6Route:   ipv6Route,
+	}, nil
+}
+
+func humanOptions(cfg config, stdout io.Writer) report.Options {
 	noColorValue, noColorSet := os.LookupEnv("NO_COLOR")
-	opts := report.Options{
+	return report.Options{
 		Verbose: cfg.verbose,
 		Color:   colorEnabled(isTTY(stdout), cfg.noColor, runtime.GOOS, noColorValue, noColorSet),
 	}
-	if err := report.Write(stdout, rep, diag, opts); err != nil {
-		return ExitFailure
-	}
-	return code
 }
 
 // writeJSON buffers the document so a marshal error leaves stdout empty.
-func writeJSON(stdout, stderr io.Writer, rep redact.Report, diag diagnose.Diagnosis, opts report.JSONOptions, code int) int {
+// It reports whether the document was written.
+func writeJSON(stdout, stderr io.Writer, run runResult, cfg config, now time.Time) bool {
 	var buf bytes.Buffer
-	if err := report.WriteJSON(&buf, rep, diag, opts); err != nil {
-		if werr := writeLine(stderr, err.Error()); werr != nil {
-			return ExitFailure
-		}
-		return ExitFailure
+	if err := report.WriteJSON(&buf, run.rep, run.diag, report.JSONOptions{
+		Version:     reportedVersion(),
+		Now:         now,
+		Pretty:      cfg.pretty,
+		ExitCode:    run.code,
+		Interrupted: run.interrupted,
+		Scheme:      run.tgt.Scheme,
+		Port:        run.tgt.Port,
+		IPv6Route:   run.ipv6Route,
+		Family:      cfg.family,
+	}); err != nil {
+		_ = writeLine(stderr, err.Error())
+		return false
 	}
-	if _, err := stdout.Write(buf.Bytes()); err != nil {
-		return ExitFailure
-	}
-	return code
+	_, err := stdout.Write(buf.Bytes())
+	return err == nil
 }
 
 func (c constructors) pipeline(ctx context.Context, cfg config, tgt target.Target) ([]check.Result, bool, bool, error) {

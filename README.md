@@ -19,17 +19,17 @@ netdiag version
 Release archives are attached to the GitHub release for a `v*` tag. The names are `netdiag_<tag>_<os>_<arch>.tar.gz`, or `.zip` on Windows, plus `SHA256SUMS`. Linux, macOS, and Windows are built for amd64 and arm64.
 
 ```bash
-curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.2.0/SHA256SUMS
-curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.2.0/netdiag_v0.2.0_linux_amd64.tar.gz
+curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.3.0/SHA256SUMS
+curl -fsSLO https://github.com/dhunganapradeep/netdiag/releases/download/v0.3.0/netdiag_v0.3.0_linux_amd64.tar.gz
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf netdiag_v0.2.0_linux_amd64.tar.gz
+tar -xzf netdiag_v0.3.0_linux_amd64.tar.gz
 ```
 
 The image is `ghcr.io/dhunganapradeep/netdiag:<tag>` for linux/amd64 and linux/arm64.
 
 ```bash
-docker pull ghcr.io/dhunganapradeep/netdiag:v0.2.0
-docker run --rm ghcr.io/dhunganapradeep/netdiag:v0.2.0 version
+docker pull ghcr.io/dhunganapradeep/netdiag:v0.3.0
+docker run --rm ghcr.io/dhunganapradeep/netdiag:v0.3.0 version
 ```
 
 From a checkout:
@@ -75,6 +75,33 @@ From this host, 1 of 3 addresses did not complete a TCP handshake: 192.0.2.3 (re
 
 `-v` lists every address with its result and certificate fingerprint. `--ipv4` or `--ipv6` repeats the check over one family.
 
+## Checking several URLs
+
+Put one URL on each line of a file. Blank lines and lines that start with `#` are skipped. `--file -` reads stdin.
+
+```bash
+netdiag check --file urls.txt
+```
+
+```text
+NETDIAG - URL List
+[PASS] https://www.example.com/
+[FAIL] https://api.example.com/health
+       tls.expired: the certificate is expired. Check the clock on this machine.
+[FAIL] https://files.example.com/
+       tls.expired: the certificate is expired. Check the clock on this machine.
+From this host, of 3 URLs, 2 failed and 0 warned.
+Every failure has the same code (tls.expired). Look for something those hosts share.
+```
+
+Four URLs are checked at a time and the output stays in file order. `-v` prints the full report for each. `--json` prints one document per line, so `jq` reads it as is:
+
+```bash
+netdiag check --json --file urls.txt | jq -r 'select(.exit_code == 2) | "\(.target.url) \(.diagnosis.code)"'
+```
+
+A file holds at most 1000 URLs, and a bad line stops the run before anything is checked. `-H` is accepted only when every URL has the same scheme, host, and port, so a credential is not sent to every host in the list.
+
 ## Using it on a support ticket
 
 1. Run `netdiag check <url>` on your machine, then ask the customer to run the same command on theirs. Each report only describes the host that ran it.
@@ -87,12 +114,13 @@ Cookies, credentials, token shapes, and most query values are redacted. Hostname
 ## Flags
 
 ```text
+--file path                 check one URL per line; - reads stdin
 --timeout duration          per-phase timeout (default 5s)
---overall-timeout duration  overall timeout (default 30s)
+--overall-timeout duration  overall timeout for each URL (default 30s)
 --dns-server ip[:port]      DNS resolver IP (default /etc/resolv.conf)
 --ipv4                      use only IPv4 for TCP, TLS, and HTTP
 --ipv6                      use only IPv6 for TCP, TLS, and HTTP
---json                      print the JSON report on stdout
+--json                      print the JSON report on stdout, one line per URL
 --pretty                    indent the JSON report (requires --json)
 --insecure                  report certificate errors as warnings
 --cacert file               PEM CA file that replaces the system trust store
@@ -105,7 +133,7 @@ Cookies, credentials, token shapes, and most query values are redacted. Hostname
 --show-query                print query values (token shapes are still redacted)
 ```
 
-`--timeout` is the budget for each phase. The HTTP budget covers the whole redirect chain. `--overall-timeout` is the hard bound for the run. `--dns-server` is one resolver IP, port 53 if omitted. `--cacert` replaces the system trust store. `--insecure` still verifies the certificate; a failure becomes a warning and is named in the report, including on a later redirect hop. `--show-query` prints a banner. Query values are removed unless the key is `page`, `limit`, `offset`, `sort`, `format`, `lang`, or `locale`.
+`--timeout` is the budget for each phase. The HTTP budget covers the whole redirect chain. `--overall-timeout` is the hard bound for one URL. `--dns-server` is one resolver IP, port 53 if omitted. `--cacert` replaces the system trust store. `--insecure` still verifies the certificate; a failure becomes a warning and is named in the report, including on a later redirect hop. `--show-query` prints a banner. Query values are removed unless the key is `page`, `limit`, `offset`, `sort`, `format`, `lang`, or `locale`.
 
 ## Exit codes
 
@@ -115,7 +143,7 @@ Cookies, credentials, token shapes, and most query values are redacted. Hostname
 - 64: usage error. `--pretty` without `--json` is a usage error. `--json` itself is not.
 - 130: the run was cancelled and no phase failed for another reason. The JSON status is `INCOMPLETE`. A phase that already failed stays exit 2.
 
-SKIP does not change the code.
+SKIP does not change the code. With `--file` the exit code is the worst of all URLs: 2, then 130, then 1, then 0.
 
 ## JSON
 

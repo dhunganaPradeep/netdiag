@@ -65,7 +65,7 @@ type Document struct {
 	Host Host `json:"host"`
 	// Options are the flags that change how to read the document.
 	Options OutputOptions `json:"options"`
-	// ExitCode is the process exit code.
+	// ExitCode is this URL's exit code. With --file the process exits with the worst one.
 	ExitCode int `json:"exit_code"`
 	// Status is PASS, WARN, FAIL, or INCOMPLETE. SKIP does not move it.
 	// INCOMPLETE means the run was cancelled and no phase failed.

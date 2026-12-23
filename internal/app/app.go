@@ -58,16 +58,19 @@ const usageText = `usage: netdiag <command> [arguments]
 
 Commands:
   check <url>   run connection diagnostics
+  check --file path
+                run them for every URL in a file
   version       print the build version
   help          print this help
 
 check flags:
+  --file path                 check one URL per line; - reads stdin
   --timeout duration          per-phase timeout (default 5s)
-  --overall-timeout duration  overall timeout (default 30s)
+  --overall-timeout duration  overall timeout for each URL (default 30s)
   --dns-server ip[:port]      DNS resolver IP (default /etc/resolv.conf)
   --ipv4                      use only IPv4 for TCP, TLS, and HTTP
   --ipv6                      use only IPv6 for TCP, TLS, and HTTP
-  --json                      print the JSON report on stdout
+  --json                      print the JSON report on stdout, one line per URL
   --pretty                    indent the JSON report (requires --json)
   --insecure                  report certificate errors as warnings
   --cacert file               PEM CA file that replaces the system trust store
@@ -149,8 +152,9 @@ func runCheck(args []string, stdout, stderr io.Writer, ctor constructors) int {
 	fs.Usage = func() {
 		_ = writeUsage(stderr)
 	}
+	file := fs.String("file", "", "file with one URL per line")
 	timeout := fs.Duration("timeout", 5*time.Second, "time budget for each phase")
-	overall := fs.Duration("overall-timeout", 30*time.Second, "time budget for the whole run")
+	overall := fs.Duration("overall-timeout", 30*time.Second, "time budget for each URL")
 	dnsServer := fs.String("dns-server", "", "DNS resolver IP instead of /etc/resolv.conf")
 	ipv4 := fs.Bool("ipv4", false, "use only IPv4")
 	ipv6 := fs.Bool("ipv6", false, "use only IPv6")
@@ -177,7 +181,14 @@ func runCheck(args []string, stdout, stderr io.Writer, ctor constructors) int {
 	if *pretty && !*asJSON {
 		return rejectArg(stderr, errors.New("--pretty requires --json"))
 	}
-	if fs.NArg() != 1 || fs.Arg(0) == "" {
+	if *file != "" {
+		if *pretty {
+			return rejectArg(stderr, errors.New("--pretty cannot be used with --file, which prints one document per line"))
+		}
+		if fs.NArg() != 0 {
+			return rejectArg(stderr, errors.New("--file and a URL argument cannot be used together"))
+		}
+	} else if fs.NArg() != 1 || fs.Arg(0) == "" {
 		return finishUsage(stderr)
 	}
 	if headers.err != nil {
@@ -201,15 +212,17 @@ func runCheck(args []string, stdout, stderr io.Writer, ctor constructors) int {
 		}
 		roots = pool
 	}
-	tgt, err := target.Parse(fs.Arg(0))
-	if err != nil {
-		return rejectArg(stderr, err)
+	var tgt target.Target
+	if *file == "" {
+		if tgt, err = target.Parse(fs.Arg(0)); err != nil {
+			return rejectArg(stderr, err)
+		}
 	}
 	family, err := onlyFamily(*ipv4, *ipv6, tgt)
 	if err != nil {
 		return rejectArg(stderr, err)
 	}
-	return execute(context.Background(), config{
+	cfg := config{
 		timeout:      *timeout,
 		overall:      *overall,
 		dnsServer:    *dnsServer,
@@ -226,7 +239,20 @@ func runCheck(args []string, stdout, stderr io.Writer, ctor constructors) int {
 		asJSON:       *asJSON,
 		pretty:       *pretty,
 		family:       family,
-	}, stdout, stderr, ctor)
+	}
+	if *file == "" {
+		return execute(context.Background(), cfg, stdout, stderr, ctor)
+	}
+	items, err := readList(*file, ctor.withDefaults().stdin, *ipv4, *ipv6)
+	if err != nil {
+		return rejectArg(stderr, err)
+	}
+	if len(cfg.headers) > 0 {
+		if err := oneOrigin(items); err != nil {
+			return rejectArg(stderr, err)
+		}
+	}
+	return executeList(context.Background(), cfg, items, stdout, stderr, ctor)
 }
 
 // onlyFamily maps --ipv4 and --ipv6 to a TCP family. Empty means both.

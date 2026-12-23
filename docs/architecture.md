@@ -42,6 +42,8 @@ DNS queries A and AAAA concurrently and returns every address, with TTLs. TCP di
 
 Human text is the default. `--json` prints schema version 1. Both renderers accept only a `redact.Report` and a `diagnose.Diagnosis`. Exit codes are 0, 1, 2, 64, and 130.
 
+`--file` runs the same pipeline once per URL, four at a time, and writes the results in file order. `diagnose.Compare` turns the outcomes into the closing sentences.
+
 ## Dependencies
 
 There is no CLI framework. The one module outside the standard library is `golang.org/x/net`, for DNS messages and IDNA. `golang.org/x/text` comes in with IDNA. The binary does not trace routes.
