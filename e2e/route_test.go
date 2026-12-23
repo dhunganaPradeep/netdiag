@@ -127,6 +127,12 @@ func hasObs(doc report.Document, code string) bool {
 
 func serveDNS(t *testing.T, v4, v6 net.IP) string {
 	t.Helper()
+	return serveAddrs(t, []net.IP{v4}, []net.IP{v6})
+}
+
+// serveAddrs answers every A query with v4 and every AAAA query with v6.
+func serveAddrs(t *testing.T, v4, v6 []net.IP) string {
+	t.Helper()
 	pc, err := (&net.ListenConfig{}).ListenPacket(context.Background(), "udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +155,7 @@ func serveDNS(t *testing.T, v4, v6 net.IP) string {
 	return pc.LocalAddr().String()
 }
 
-func dnsReply(raw []byte, v4, v6 net.IP) []byte {
+func dnsReply(raw []byte, v4, v6 []net.IP) []byte {
 	var msg dnsmessage.Message
 	if err := msg.Unpack(raw); err != nil || len(msg.Questions) != 1 {
 		return nil
@@ -158,21 +164,24 @@ func dnsReply(raw []byte, v4, v6 net.IP) []byte {
 	var answers []dnsmessage.Resource
 	switch q.Type {
 	case dnsmessage.TypeA:
-		if ip4 := v4.To4(); ip4 != nil {
-			var addr [4]byte
-			copy(addr[:], ip4)
+		for _, ip := range v4 {
+			ip4 := ip.To4()
+			if ip4 == nil {
+				continue
+			}
 			answers = append(answers, dnsmessage.Resource{
 				Header: dnsmessage.ResourceHeader{Name: q.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
-				Body:   &dnsmessage.AResource{A: addr},
+				Body:   &dnsmessage.AResource{A: [4]byte(ip4)},
 			})
 		}
 	case dnsmessage.TypeAAAA:
-		if ip6 := v6.To16(); ip6 != nil && v6.To4() == nil {
-			var addr [16]byte
-			copy(addr[:], ip6)
+		for _, ip := range v6 {
+			if ip.To16() == nil || ip.To4() != nil {
+				continue
+			}
 			answers = append(answers, dnsmessage.Resource{
 				Header: dnsmessage.ResourceHeader{Name: q.Name, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET, TTL: 60},
-				Body:   &dnsmessage.AAAAResource{AAAA: addr},
+				Body:   &dnsmessage.AAAAResource{AAAA: [16]byte(ip.To16())},
 			})
 		}
 	}

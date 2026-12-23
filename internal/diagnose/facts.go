@@ -1,6 +1,8 @@
 package diagnose
 
 import (
+	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -45,11 +47,13 @@ const (
 	// ObsNoLocalIPv6 is the observation id when IPv6 addresses were not dialed
 	// because this host has no global IPv6 route and IPv4 connected.
 	ObsNoLocalIPv6 = "obs.no_local_ipv6"
+	// ObsCertDiffers is the observation id when addresses presented different leaf certificates.
+	ObsCertDiffers = "obs.cert_differs"
 )
 
 // ObservationCodes returns the observation ids in the order the report prints them.
 func ObservationCodes() []string {
-	return []string{ObsSlowDNS, ObsSlowTLS, ObsSlowProcessing, ObsProxy, ObsDateSkew, ObsNoLocalIPv6}
+	return []string{ObsSlowDNS, ObsSlowTLS, ObsSlowProcessing, ObsProxy, ObsDateSkew, ObsNoLocalIPv6, ObsCertDiffers}
 }
 
 // Phase is one phase's status, code, and duration.
@@ -83,6 +87,20 @@ type TCPFacts struct {
 	// NoLocalIPv6 is set when IPv6 addresses were not dialed because this host
 	// has no global IPv6 route and another family connected.
 	NoLocalIPv6 bool
+	// Dialed is how many addresses were dialed.
+	Dialed int
+	// Failed are the addresses that did not connect.
+	Failed []BadAddress
+	// OnlyFamily is v4 or v6 when a flag limited the run to one family.
+	OnlyFamily string
+}
+
+// BadAddress is one address that did worse than the others.
+type BadAddress struct {
+	// IP is the address without its port.
+	IP string
+	// Class is the TCP outcome or TLS class id.
+	Class string
 }
 
 // TLSFacts is the TLS phase as typed fields.
@@ -98,6 +116,12 @@ type TLSFacts struct {
 	Protocol string
 	// Names are DNS and IP subject alternative names. URIs are omitted.
 	Names []string
+	// Checked is how many addresses were handshaken, when more than one was.
+	Checked int
+	// Worse are the addresses that did worse than the one the row describes.
+	Worse []BadAddress
+	// Certs is how many different leaf certificates the addresses presented.
+	Certs int
 }
 
 // HTTPFacts is the HTTP phase as typed fields.
@@ -182,8 +206,16 @@ func collectDNS(res check.Result) DNSFacts {
 func collectTCP(res check.Result) TCPFacts {
 	out := TCPFacts{Phase: phaseOf(res, deriveTCP(res))}
 	det, ok := res.Details.(tcp.Details)
-	if ok && out.Status == check.StatusPass && len(det.NotTried) > 0 {
-		out.NoLocalIPv6 = true
+	if !ok {
+		return out
+	}
+	out.NoLocalIPv6 = out.Status == check.StatusPass && len(det.NotTried) > 0
+	out.OnlyFamily = det.OnlyFamily
+	out.Dialed = len(det.Attempts)
+	for _, a := range det.Attempts {
+		if a.Outcome != tcp.OutcomeConnected {
+			out.Failed = append(out.Failed, BadAddress{IP: ipOf(a.Address), Class: a.Outcome})
+		}
 	}
 	return out
 }
@@ -204,7 +236,41 @@ func collectTLS(res check.Result) TLSFacts {
 	if len(det.Certificates) > 0 {
 		out.Names = hostNames(det.Certificates[0].SANs)
 	}
+	collectAddresses(&out, det)
 	return out
+}
+
+func collectAddresses(out *TLSFacts, det tlsdiag.Details) {
+	var described check.Status
+	leaves := map[string]struct{}{}
+	for _, a := range det.Addresses {
+		if a.Address == det.Address {
+			described = a.Status
+		}
+		if a.FingerprintSHA256 != "" {
+			leaves[a.FingerprintSHA256] = struct{}{}
+		}
+	}
+	out.Checked = len(det.Addresses)
+	out.Certs = len(leaves)
+	for _, a := range det.Addresses {
+		if a.Status != described && a.Status != check.StatusPass {
+			out.Worse = append(out.Worse, BadAddress{IP: ipOf(a.Address), Class: a.Class})
+		}
+	}
+}
+
+// ipOf returns the IP in host:port, or empty when it is not one.
+func ipOf(address string) string {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return ""
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return ""
+	}
+	return addr.WithZone("").String()
 }
 
 func collectHTTP(res check.Result) HTTPFacts {
@@ -307,29 +373,7 @@ func deriveTCP(res check.Result) string {
 	if !ok || len(det.Attempts) == 0 {
 		return ""
 	}
-	var bad []tcp.Attempt
-	good := 0
-	for _, a := range det.Attempts {
-		if a.Outcome == tcp.OutcomeConnected {
-			good++
-			continue
-		}
-		bad = append(bad, a)
-	}
-	if len(bad) == 0 {
-		return "tcp.ok"
-	}
-	if good > 0 && len(bad) == 1 {
-		fam := tcp.FamilyV4
-		if bad[0].Family == tcp.FamilyV6 {
-			fam = tcp.FamilyV6
-		}
-		return "tcp." + fam + "_" + bad[0].Outcome
-	}
-	if len(bad) >= 2 && bad[0].Outcome != bad[1].Outcome {
-		return "tcp.both"
-	}
-	return "tcp." + bad[0].Outcome
+	return tcp.CodeFor(det.Attempts)
 }
 
 func deriveTLS(res check.Result) string {

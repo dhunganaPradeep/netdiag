@@ -10,7 +10,7 @@
 | `internal/app` | Subcommands, flags, exit codes. |
 | `internal/check` | `Check` interface and `Result`. |
 | `internal/dns` | A and AAAA lookup. |
-| `internal/tcp` | Race the first address of each family and keep the winner. |
+| `internal/tcp` | Dial every address, keep the winner, and hand the rest to TLS. |
 | `internal/tlsdiag` | Certificate, hostname, expiry. |
 | `internal/httpdiag` | HTTP status class. |
 | `internal/redirect` | Hop list for the HTTP result. Not its own row. |
@@ -36,7 +36,7 @@ flowchart LR
   redact --> report[report]
 ```
 
-DNS queries A and AAAA concurrently and returns every address, with TTLs. TCP dials the first address of each family at the same time and keeps the connection that finishes first, preferring IPv6 when they finish together. A global IPv6 address is not dialed when this host has no IPv6 route; that is reported as a fact about this machine, and a failed IPv6 dial is a warning only when a route exists. The other dial is closed. TLS handshakes that socket with built-in verification off, then verifies the chain itself so a bad certificate still has a protocol, a cipher, and dates. The first HTTP hop takes that connection: the `*tls.Conn` for `https`, or the raw TCP socket for `http`. A later hop to the same origin reuses it while the server allows. A hop to another origin resolves and dials under the same resolver, CA bundle, and `--insecure` policy, and its timings stay on the hop list. TCP's duration is the dial. TLS's duration is the handshake. HTTP's time to first byte is the final hop. A TLS warning, including an `--insecure` downgrade, still runs HTTP.
+DNS queries A and AAAA concurrently and returns every address, with TTLs. TCP dials every address at the same time, up to 8 per family. The connection that finishes first wins, and IPv6 wins a tie. A global IPv6 address is not dialed when this host has no IPv6 route; that is reported as a fact about this machine, and a failed IPv6 dial is a warning only when a route exists. For https, the other connections stay open for TLS; for http they are closed. TLS handshakes every connection at the same time, with built-in verification off, then verifies the chain itself so a bad certificate still has a protocol, a cipher, and dates. The best result is the TLS row, and a worse address makes it a warning. The first HTTP hop takes that connection: the `*tls.Conn` for `https`, or the raw TCP socket for `http`. A later hop to the same origin reuses it while the server allows. A hop to another origin resolves and dials under the same resolver, CA bundle, and `--insecure` policy, and its timings stay on the hop list. TCP's duration is the winning dial. TLS's duration is the handshake the row describes. HTTP's time to first byte is the final hop. A TLS warning, including an `--insecure` downgrade, still runs HTTP.
 
 ## Output
 

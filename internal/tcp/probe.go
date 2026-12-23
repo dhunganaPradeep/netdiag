@@ -22,98 +22,65 @@ type dialResult struct {
 	conn    net.Conn
 }
 
-type dialJob struct {
-	ch     chan dialResult
-	cancel context.CancelFunc
+type indexed struct {
+	i   int
+	res dialResult
 }
 
-func (c *Check) execute(ctx context.Context, specs []dialSpec) (string, map[string]dialResult, time.Duration) {
-	out := make(map[string]dialResult, len(specs))
-	switch len(specs) {
-	case 0:
-		return "", out, 0
-	case 1:
-		res := c.dial(ctx, specs[0])
-		winner := ""
-		if res.outcome == OutcomeConnected {
-			winner = specs[0].family
-		}
-		res = discardLoser(res, specs[0].family, winner)
-		out[specs[0].family] = res
-		return winner, out, 0
-	default:
-		winner, a, b, grace := c.raceTwo(ctx, specs[0], specs[1])
-		out[specs[0].family] = a
-		out[specs[1].family] = b
-		return winner, out, grace
+// execute dials every spec at the same time and returns results in spec order.
+// winner is an index, or -1. Once one dial connects, the others share one grace
+// window. Every connection that opened is still open when it returns.
+func (c *Check) execute(ctx context.Context, specs []dialSpec) (winner int, out []dialResult, grace time.Duration) {
+	out = make([]dialResult, len(specs))
+	if len(specs) == 0 {
+		return -1, out, 0
 	}
-}
-
-func (c *Check) raceTwo(ctx context.Context, specA, specB dialSpec) (winner string, resA, resB dialResult, grace time.Duration) {
-	jobA := c.start(ctx, specA)
-	jobB := c.start(ctx, specB)
-	defer jobA.cancel()
-	defer jobB.cancel()
-
-	var haveA, haveB bool
-	select {
-	case resA = <-jobA.ch:
-		haveA = true
-	case resB = <-jobB.ch:
-		haveB = true
-	case <-ctx.Done():
-		resA = abandon(&jobA, OutcomeTimeout, 0)
-		resB = abandon(&jobB, OutcomeTimeout, 0)
-		haveA, haveB = true, true
-	}
-
-	if !haveA || !haveB {
-		var pending *dialJob
-		var have *dialResult
-		var slot *dialResult
-		if haveA {
-			have = &resA
-			pending = &jobB
-			slot = &resB
-		} else {
-			have = &resB
-			pending = &jobA
-			slot = &resA
-		}
-		res := c.finishPending(ctx, pending, have)
-		if res.outcome == OutcomeNoResponse {
-			grace = res.dur
-		}
-		*slot = res
-	}
-
-	winner = pickWinner(specA.family, resA, specB.family, resB)
-	resA = discardLoser(resA, specA.family, winner)
-	resB = discardLoser(resB, specB.family, winner)
-	return winner, resA, resB, grace
-}
-
-func (c *Check) finishPending(ctx context.Context, pending *dialJob, have *dialResult) dialResult {
-	if have.outcome != OutcomeConnected {
-		return c.waitOne(ctx, pending, 0, false)
-	}
-	if got, ok := tryRecv(pending.ch); ok {
-		return got
-	}
-	g, early := c.graceBudget(ctx, have.dur)
-	if early {
-		return c.waitOne(ctx, pending, g, true)
-	}
-	return c.waitOne(ctx, pending, 0, false)
-}
-
-func (c *Check) start(ctx context.Context, spec dialSpec) dialJob {
-	ch := make(chan dialResult, 1)
 	jctx, cancel := context.WithCancel(ctx)
-	go func() {
-		ch <- c.dial(jctx, spec)
-	}()
-	return dialJob{ch: ch, cancel: cancel}
+	defer cancel()
+	done := make(chan indexed, len(specs))
+	for i, spec := range specs {
+		go func() { done <- indexed{i: i, res: c.dial(jctx, spec)} }()
+	}
+
+	var graceCh <-chan time.Time
+	var window time.Duration
+	connected := false
+	pending := len(specs)
+	cut := ""
+	for pending > 0 && cut == "" {
+		select {
+		case d := <-done:
+			out[d.i] = d.res
+			pending--
+			if connected || d.res.outcome != OutcomeConnected || pending == 0 {
+				continue
+			}
+			connected = true
+			if rem, ok := c.remaining(ctx); ok && rem <= 0 {
+				cut = OutcomeTimeout
+				continue
+			}
+			if g, early := c.graceBudget(ctx, d.res.dur); early {
+				window = g
+				ch, stop := c.graceChan(g)
+				defer stop()
+				graceCh = ch
+			}
+		case <-graceCh:
+			cut = OutcomeNoResponse
+		case <-ctx.Done():
+			cut = OutcomeTimeout
+		}
+	}
+	cancel()
+	for ; pending > 0; pending-- {
+		d := <-done
+		out[d.i] = relabel(d.res, cut, window)
+		if out[d.i].outcome == OutcomeNoResponse {
+			grace = window
+		}
+	}
+	return pickWinner(specs, out), out, grace
 }
 
 func (c *Check) dial(ctx context.Context, spec dialSpec) dialResult {
@@ -138,38 +105,6 @@ func (c *Check) dial(ctx context.Context, spec dialSpec) dialResult {
 	res.conn = conn
 	res.outcome = OutcomeConnected
 	return res
-}
-
-func (c *Check) waitOne(ctx context.Context, job *dialJob, grace time.Duration, early bool) dialResult {
-	select {
-	case res := <-job.ch:
-		return res
-	default:
-	}
-	if !early {
-		if rem, ok := c.remaining(ctx); ok && rem <= 0 {
-			return abandon(job, OutcomeTimeout, 0)
-		}
-		if err := ctx.Err(); err != nil {
-			return abandon(job, OutcomeTimeout, 0)
-		}
-		select {
-		case res := <-job.ch:
-			return res
-		case <-ctx.Done():
-			return abandon(job, OutcomeTimeout, 0)
-		}
-	}
-	ch, stop := c.graceChan(grace)
-	defer stop()
-	select {
-	case res := <-job.ch:
-		return res
-	case <-ch:
-		return abandon(job, OutcomeNoResponse, grace)
-	case <-ctx.Done():
-		return abandon(job, OutcomeTimeout, 0)
-	}
 }
 
 func (c *Check) graceChan(d time.Duration) (<-chan time.Time, func()) {
@@ -220,79 +155,35 @@ func graceFor(connect time.Duration) time.Duration {
 	return g
 }
 
-func tryRecv(ch <-chan dialResult) (dialResult, bool) {
-	select {
-	case res := <-ch:
-		return res, true
-	default:
-		return dialResult{}, false
-	}
-}
-
-func abandon(job *dialJob, outcome string, grace time.Duration) dialResult {
-	job.cancel()
-	res := <-job.ch
-	if res.outcome == OutcomeConnected && res.conn != nil && res.err == nil {
+// relabel names a dial that was cancelled because the wait ended.
+// A connect or a real error that finished first is kept as it is.
+func relabel(res dialResult, outcome string, window time.Duration) dialResult {
+	if res.err == nil || !isContextErr(res.err) {
 		return res
-	}
-	if res.err != nil && !isContextErr(res.err) {
-		if res.conn != nil {
-			_ = res.conn.Close()
-			res.conn = nil
-		}
-		return res
-	}
-	if res.conn != nil {
-		_ = res.conn.Close()
-		res.conn = nil
 	}
 	if outcome == OutcomeNoResponse {
 		res.outcome = OutcomeNoResponse
-		res.dur = grace
-		res.conn = nil
-		res.err = fmt.Errorf("no response within %dms (not waited full timeout)", grace.Milliseconds())
+		res.dur = window
+		res.err = fmt.Errorf("no response within %dms (not waited full timeout)", window.Milliseconds())
 		return res
 	}
 	res.outcome = OutcomeTimeout
-	res.conn = nil
-	if res.err == nil {
-		res.err = context.DeadlineExceeded
-	}
 	return res
 }
 
-func pickWinner(famA string, a dialResult, famB string, b dialResult) string {
-	aOK := a.outcome == OutcomeConnected
-	bOK := b.outcome == OutcomeConnected
-	switch {
-	case aOK && bOK:
-		if !a.at.Before(b.at) && !b.at.Before(a.at) {
-			if famB == FamilyV6 && famA != FamilyV6 {
-				return famB
-			}
-			return famA
+// pickWinner returns the first connect. IPv6 wins an exact tie, then address order.
+func pickWinner(specs []dialSpec, results []dialResult) int {
+	best := -1
+	for i, res := range results {
+		if res.outcome != OutcomeConnected {
+			continue
 		}
-		if a.at.Before(b.at) {
-			return famA
+		switch {
+		case best < 0 || res.at.Before(results[best].at):
+			best = i
+		case res.at.Equal(results[best].at) && specs[i].family == FamilyV6 && specs[best].family != FamilyV6:
+			best = i
 		}
-		return famB
-	case aOK:
-		return famA
-	case bOK:
-		return famB
-	default:
-		return ""
 	}
-}
-
-func discardLoser(res dialResult, family, winner string) dialResult {
-	if res.conn == nil {
-		return res
-	}
-	if family == winner && res.outcome == OutcomeConnected {
-		return res
-	}
-	_ = res.conn.Close()
-	res.conn = nil
-	return res
+	return best
 }

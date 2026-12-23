@@ -46,6 +46,8 @@ type JSONOptions struct {
 	Port string
 	// IPv6Route reports that this host has a route to global IPv6.
 	IPv6Route bool
+	// Family is v4 or v6 when --ipv4 or --ipv6 was set.
+	Family string
 }
 
 // Document is one JSON report.
@@ -103,8 +105,8 @@ type Target struct {
 	Port string `json:"port"`
 }
 
-// OutputOptions are booleans a script can branch on.
-// They are always present, including when false.
+// OutputOptions are values a script can branch on.
+// They are always present, including when false or empty.
 type OutputOptions struct {
 	// Insecure reports that --insecure was set.
 	Insecure bool `json:"insecure"`
@@ -112,6 +114,8 @@ type OutputOptions struct {
 	ShowQuery bool `json:"show_query"`
 	// DNSDegraded reports that the system resolver hid RCODE, TTL, or the CNAME chain.
 	DNSDegraded bool `json:"dns_degraded"`
+	// Family is v4 or v6 when --ipv4 or --ipv6 was set, and empty otherwise.
+	Family string `json:"family"`
 }
 
 // Phase is one diagnostic row.
@@ -196,6 +200,7 @@ func buildDocument(rep redact.Report, diag diagnose.Diagnosis, opts JSONOptions)
 			Insecure:    rep.Insecure(),
 			ShowQuery:   rep.ShowQuery(),
 			DNSDegraded: dnsDegraded(results),
+			Family:      clean(opts.Family),
 		},
 		ExitCode:    opts.ExitCode,
 		Status:      overallStatus(results, opts.Interrupted),

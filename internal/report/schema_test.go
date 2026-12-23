@@ -40,6 +40,7 @@ func TestSchemaMatchesStructs(t *testing.T) {
 		"TCPDetails":   reflect.TypeOf(report.TCPDetails{}),
 		"TCPAttempt":   reflect.TypeOf(report.TCPAttempt{}),
 		"TLSDetails":   reflect.TypeOf(report.TLSDetails{}),
+		"TLSAddress":   reflect.TypeOf(report.TLSAddress{}),
 		"TLSCert":      reflect.TypeOf(report.TLSCert{}),
 		"HTTPDetails":  reflect.TypeOf(report.HTTPDetails{}),
 		"HTTPHop":      reflect.TypeOf(report.HTTPHop{}),

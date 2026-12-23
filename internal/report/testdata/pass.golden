@@ -4,7 +4,7 @@ Target: api.example.com
 [PASS] TCP Connectivity  port 443 reachable (31ms)
 [PASS] TLS Handshake     certificate valid, expires in 61d (48ms)
 [PASS] HTTP Response     200 OK (210ms)
-From this host, no fault was detected over the first address of each family.
+From this host, no fault was detected over any address that was checked.
 Next: Run netdiag from the customer's network.
 Next: Check the client's proxy, DNS, and TLS configuration.
-Next: An intermittent fault can depend on an address this run did not dial.
+Next: HTTP ran over one address. A fault in one backend's application can still be intermittent.

@@ -65,11 +65,11 @@ func Diagnose(f Facts) Diagnosis {
 		}
 		return withObs(f, Diagnosis{
 			Code:    "ok",
-			Primary: "From this host, no fault was detected over the first address of each family.",
+			Primary: "From this host, no fault was detected over any address that was checked.",
 			NextSteps: []string{
 				"Run netdiag from the customer's network.",
 				"Check the client's proxy, DNS, and TLS configuration.",
-				"An intermittent fault can depend on an address this run did not dial.",
+				"HTTP ran over one address. A fault in one backend's application can still be intermittent.",
 			},
 		})
 	}

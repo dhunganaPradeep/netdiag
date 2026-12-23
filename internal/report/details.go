@@ -89,7 +89,7 @@ func writeTCP(lw *lineWriter, d tcp.Details) {
 		lw.f("    port: %s\n", clean(d.Port))
 	}
 	if d.Winner != "" {
-		lw.f("    winner: %s\n", clean(d.Winner))
+		lw.f("    winner: %s\n", clean(strings.TrimSpace(d.Winner+" "+d.WinnerAddress)))
 	}
 	if d.Grace > 0 {
 		lw.f("    grace: %dms\n", d.Grace.Milliseconds())
@@ -125,9 +125,20 @@ func writeTLS(lw *lineWriter, d tlsdiag.Details) {
 	if d.Class != "" {
 		lw.f("    class: %s\n", clean(d.Class))
 	}
+	for _, a := range d.Addresses {
+		lw.f("    %s\n", clean(tlsAddressLine(a)))
+	}
 	for _, cert := range d.Certificates {
 		lw.f("    certificate: %s\n", clean(certLine(cert)))
 	}
+}
+
+func tlsAddressLine(a tlsdiag.AddressResult) string {
+	line := fmt.Sprintf("%s %s %s %dms", a.Address, a.Status, a.Class, a.Duration.Milliseconds())
+	if a.FingerprintSHA256 != "" {
+		line += " sha256=" + a.FingerprintSHA256
+	}
+	return line
 }
 
 func certLine(c tlsdiag.Cert) string {

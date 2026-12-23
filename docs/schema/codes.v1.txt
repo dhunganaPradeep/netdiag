@@ -38,6 +38,7 @@ http.status_other
 http.timeout
 http.tls
 http.unclassified
+obs.cert_differs
 obs.date_skew
 obs.no_local_ipv6
 obs.proxy
@@ -55,6 +56,7 @@ tcp.no_local_ipv6
 tcp.no_response
 tcp.ok
 tcp.other
+tcp.partial
 tcp.refused
 tcp.skipped
 tcp.timeout
@@ -85,6 +87,7 @@ tls.no_shared_cipher
 tls.no_trust_store
 tls.not_yet_valid
 tls.other
+tls.partial
 tls.plain_http
 tls.protocol_version
 tls.self_signed

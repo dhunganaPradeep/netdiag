@@ -65,6 +65,8 @@ check flags:
   --timeout duration          per-phase timeout (default 5s)
   --overall-timeout duration  overall timeout (default 30s)
   --dns-server ip[:port]      DNS resolver IP (default /etc/resolv.conf)
+  --ipv4                      use only IPv4 for TCP, TLS, and HTTP
+  --ipv6                      use only IPv6 for TCP, TLS, and HTTP
   --json                      print the JSON report on stdout
   --pretty                    indent the JSON report (requires --json)
   --insecure                  report certificate errors as warnings
@@ -95,6 +97,7 @@ type config struct {
 	showQuery    bool
 	asJSON       bool
 	pretty       bool
+	family       string
 }
 
 // Run executes the CLI and returns a process exit code.
@@ -149,6 +152,8 @@ func runCheck(args []string, stdout, stderr io.Writer, ctor constructors) int {
 	timeout := fs.Duration("timeout", 5*time.Second, "time budget for each phase")
 	overall := fs.Duration("overall-timeout", 30*time.Second, "time budget for the whole run")
 	dnsServer := fs.String("dns-server", "", "DNS resolver IP instead of /etc/resolv.conf")
+	ipv4 := fs.Bool("ipv4", false, "use only IPv4")
+	ipv6 := fs.Bool("ipv6", false, "use only IPv6")
 	asJSON := fs.Bool("json", false, "print the JSON report on stdout")
 	pretty := fs.Bool("pretty", false, "indent the JSON report")
 	insecure := fs.Bool("insecure", false, "report certificate errors as warnings")
@@ -196,7 +201,12 @@ func runCheck(args []string, stdout, stderr io.Writer, ctor constructors) int {
 		}
 		roots = pool
 	}
-	if _, err := target.Parse(fs.Arg(0)); err != nil {
+	tgt, err := target.Parse(fs.Arg(0))
+	if err != nil {
+		return rejectArg(stderr, err)
+	}
+	family, err := onlyFamily(*ipv4, *ipv6, tgt)
+	if err != nil {
 		return rejectArg(stderr, err)
 	}
 	return execute(context.Background(), config{
@@ -215,7 +225,27 @@ func runCheck(args []string, stdout, stderr io.Writer, ctor constructors) int {
 		showQuery:    *showQuery,
 		asJSON:       *asJSON,
 		pretty:       *pretty,
+		family:       family,
 	}, stdout, stderr, ctor)
+}
+
+// onlyFamily maps --ipv4 and --ipv6 to a TCP family. Empty means both.
+func onlyFamily(ipv4, ipv6 bool, tgt target.Target) (string, error) {
+	v4Literal := tgt.IPLiteral && tgt.IP.To4() != nil
+	switch {
+	case ipv4 && ipv6:
+		return "", errors.New("--ipv4 and --ipv6 cannot be used together")
+	case ipv4 && tgt.IPLiteral && !v4Literal:
+		return "", errors.New("--ipv4 was set and the target is an IPv6 address")
+	case ipv6 && v4Literal:
+		return "", errors.New("--ipv6 was set and the target is an IPv4 address")
+	case ipv4:
+		return tcp.FamilyV4, nil
+	case ipv6:
+		return tcp.FamilyV6, nil
+	default:
+		return "", nil
+	}
 }
 
 // headerFlag collects repeatable -H/--header values.

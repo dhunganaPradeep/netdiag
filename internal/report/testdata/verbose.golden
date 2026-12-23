@@ -33,7 +33,7 @@ URL: https://REDACTED@api.example.com/v1?page=1
 From this host, DNS and TLS succeeded. The endpoint returned a server error.
 Next: check upstream application and server logs.
 Also noteworthy:
-- From this host, the first IPv6 address timed out and IPv4 connected.
+- From this host, IPv6 timed out and IPv4 connected.
 - From this host, a redirect left HTTPS for cleartext HTTP.
 Observations:
 - HTTP_PROXY is set. netdiag connected directly; the customer's client may use a proxy.

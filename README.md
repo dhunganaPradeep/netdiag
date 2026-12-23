@@ -57,13 +57,23 @@ From this host, the name does not exist (NXDOMAIN).
 Next: Check the spelling and which resolver answered. This tool queries the host as written and does not apply a search domain.
 ```
 
-The same check of `https://ok.test:<port>/` with that server's CA came back all PASS, exit 0, with the diagnosis "From this host, no fault was detected over the first address of each family."
+The same check of `https://ok.test:<port>/` with that server's CA came back all PASS, exit 0, with the diagnosis "From this host, no fault was detected over any address that was checked."
 
 ## How to read a report
 
 Read the paragraph under the rows. A SKIP row did not run. The page for each code, the exit rules, and what a warning means is [docs/interpreting-failures.md](docs/interpreting-failures.md).
 
 Color is on only when stdout is a terminal, `NO_COLOR` is unset or empty, and `--no-color` was not passed. Windows stays plain. `--json` writes one document to stdout and leaves stderr empty. Usage errors still go to stderr and exit 64. `--pretty` indents the document and is a usage error without `--json`. Ctrl-C prints the rows that finished and exits 130 unless a phase already failed. In `--json` that document has `"interrupted": true`.
+
+## When it only fails sometimes
+
+A name often points at several servers. netdiag connects to every address and checks the certificate on each one. If one is down or has an old certificate, the report is a warning that names it:
+
+```text
+From this host, 1 of 3 addresses did not complete a TCP handshake: 192.0.2.3 (refused).
+```
+
+`-v` lists every address with its result and certificate fingerprint. `--ipv4` or `--ipv6` repeats the check over one family.
 
 ## Using it on a support ticket
 
@@ -80,6 +90,8 @@ Cookies, credentials, token shapes, and most query values are redacted. Hostname
 --timeout duration          per-phase timeout (default 5s)
 --overall-timeout duration  overall timeout (default 30s)
 --dns-server ip[:port]      DNS resolver IP (default /etc/resolv.conf)
+--ipv4                      use only IPv4 for TCP, TLS, and HTTP
+--ipv6                      use only IPv6 for TCP, TLS, and HTTP
 --json                      print the JSON report on stdout
 --pretty                    indent the JSON report (requires --json)
 --insecure                  report certificate errors as warnings
@@ -137,7 +149,7 @@ A pipeline swallows the exit code unless `pipefail` is set. Controls and bidi ma
 
 ## What netdiag does not check
 
-It does not check revocation. It does not read the hosts file, and it does not apply `resolv.conf` search domains or `ndots`. TCP dials the first address of each family and leaves the rest on the DNS row. The result is what this host saw on this run.
+It does not check revocation. It does not read the hosts file, and it does not apply `resolv.conf` search domains or `ndots`. TCP and TLS check up to 8 addresses of each family. HTTP is sent to one of them, so a fault in a single backend's application can be missed. The result is what this host saw on this run.
 
 ## Contributing
 

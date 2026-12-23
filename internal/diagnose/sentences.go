@@ -9,6 +9,8 @@ import (
 
 	"github.com/dhunganapradeep/netdiag/internal/check"
 	"github.com/dhunganapradeep/netdiag/internal/dns"
+	"github.com/dhunganapradeep/netdiag/internal/tcp"
+	"github.com/dhunganapradeep/netdiag/internal/tlsdiag"
 )
 
 const nextLogs = "check upstream application and server logs."
@@ -42,21 +44,29 @@ func sentence(code string, f Facts) string {
 	case "dns.unclassified":
 		return "From this host, the DNS phase failed without an outcome code."
 	case "tcp.timeout":
-		return "From this host, the connection timed out over the first address of each family that was dialed."
+		return "From this host, the connection timed out over every address that was dialed."
 	case "tcp.refused":
-		return "From this host, the connection was refused over the first address of each family that was dialed."
+		return "From this host, the connection was refused over every address that was dialed."
 	case "tcp.network_unreachable":
-		return "From this host, there is no route to the network over the first address of each family that was dialed."
+		return "From this host, there is no route to the network over every address that was dialed."
 	case "tcp.host_unreachable":
-		return "From this host, there is no route to the host over the first address of each family that was dialed."
+		return "From this host, there is no route to the host over every address that was dialed."
 	case "tcp.no_response":
 		return "From this host, the dial was still running when the grace window ended."
 	case "tcp.other":
-		return "From this host, the dial failed over the first address of each family that was dialed."
+		return "From this host, the dial failed over every address that was dialed."
 	case "tcp.both":
-		return "From this host, neither family's first address completed a TCP handshake."
+		return "From this host, no address completed a TCP handshake, and they did not all fail the same way."
 	case "tcp.no_address":
+		switch f.TCP.OnlyFamily {
+		case tcp.FamilyV4:
+			return "From this host, the name has no IPv4 address, and --ipv4 was set."
+		case tcp.FamilyV6:
+			return "From this host, the name has no IPv6 address, and --ipv6 was set."
+		}
 		return "From this host, there was no address to dial."
+	case "tcp.partial":
+		return partial(f.TCP.Failed, f.TCP.Dialed, "did not complete a TCP handshake", tcpProblem)
 	case "tcp.no_local_ipv6":
 		return "From this host, IPv6 was not tried because this host has no IPv6 route. The limitation is this machine, not the server."
 	case "tcp.failed":
@@ -99,6 +109,8 @@ func sentence(code string, f Facts) string {
 		return "From this host, the server negotiated " + legacyVersion(f) + "."
 	case "tls.insecure":
 		return insecureTLS(f)
+	case "tls.partial":
+		return partial(f.TLS.Worse, f.TLS.Checked, "did worse than the others in TLS", tlsProblem)
 	case "tls.failed":
 		return "From this host, TLS did not start."
 	case "tls.unclassified":
@@ -189,6 +201,8 @@ func steps(code string, f Facts) []string {
 		return []string{"Start with a refusal or an unreachable result. A timeout is the least specific."}
 	case "tcp.no_address":
 		return []string{"Check that DNS returned an address, or that the IP literal is usable."}
+	case "tcp.partial":
+		return []string{"Check the machine behind each address listed. Clients sent there fail while others work.", "Take a dead address out of DNS or the load balancer until it answers."}
 	case "tcp.no_local_ipv6":
 		return []string{"Check IPv6 on this machine. The server was not contacted."}
 	case "tcp.failed", "tcp.other", "tcp.unclassified":
@@ -223,6 +237,8 @@ func steps(code string, f Facts) []string {
 		return []string{"Renew the certificate. The connection can still succeed."}
 	case "tls.legacy_protocol":
 		return []string{"Ask why the server does not offer TLS 1.2 or 1.3."}
+	case "tls.partial":
+		return []string{"Check the certificate and TLS configuration on each address listed. A deploy or renewal may have missed it."}
 	case "tls.insecure":
 		return []string{"Treat this run as incomplete for trust and hostname. Run again without --insecure once the certificate is fixed."}
 	case "tls.other", "tls.failed", "tls.unclassified":
@@ -341,6 +357,73 @@ func dnsProblem(class, rcode string) string {
 	}
 }
 
+// maxNamed is how many addresses a sentence lists before it counts the rest.
+const maxNamed = 3
+
+func partial(bad []BadAddress, total int, what string, problem func(string) string) string {
+	var parts []string
+	for _, b := range bad {
+		if len(parts) == maxNamed {
+			break
+		}
+		if b.IP != "" {
+			parts = append(parts, b.IP+" ("+problem(b.Class)+")")
+		}
+	}
+	if len(parts) == 0 {
+		return "From this host, some addresses " + what + "."
+	}
+	list := strings.Join(parts, ", ")
+	if more := len(bad) - len(parts); more > 0 {
+		list += fmt.Sprintf(", and %d more", more)
+	}
+	return fmt.Sprintf("From this host, %d of %d addresses %s: %s.", len(bad), total, what, list)
+}
+
+func tcpProblem(outcome string) string {
+	switch outcome {
+	case tcp.OutcomeTimeout:
+		return "timed out"
+	case tcp.OutcomeRefused:
+		return "refused"
+	case tcp.OutcomeNetworkUnreachable, tcp.OutcomeHostUnreachable:
+		return "no route"
+	case tcp.OutcomeNoResponse:
+		return "no response in the grace window"
+	default:
+		return "dial failed"
+	}
+}
+
+func tlsProblem(class string) string {
+	switch class {
+	case tlsdiag.ClassExpired:
+		return "certificate expired"
+	case tlsdiag.ClassExpiring:
+		return "certificate expires soon"
+	case tlsdiag.ClassNotYetValid:
+		return "certificate not yet valid"
+	case tlsdiag.ClassHostname:
+		return "certificate is for another name"
+	case tlsdiag.ClassSelfSigned:
+		return "self-signed certificate"
+	case tlsdiag.ClassUntrusted:
+		return "untrusted certificate"
+	case tlsdiag.ClassIncomplete:
+		return "incomplete certificate chain"
+	case tlsdiag.ClassLegacy:
+		return "legacy TLS version"
+	case tlsdiag.ClassPlainHTTP:
+		return "plain HTTP on the TLS port"
+	case tlsdiag.ClassTimeout:
+		return "handshake timed out"
+	case tlsdiag.ClassClosed:
+		return "connection closed"
+	default:
+		return "handshake failed"
+	}
+}
+
 func familyTCP(code string) string {
 	fam := "IPv4"
 	rest := strings.TrimPrefix(code, "tcp.v4_")
@@ -367,7 +450,7 @@ func familyTCP(code string) string {
 	default:
 		problem = "failed to connect"
 	}
-	text := "From this host, the first " + fam + " address " + problem + " and " + other + " connected."
+	text := "From this host, " + fam + " " + problem + " and " + other + " connected."
 	if rest == "no_response" {
 		text += " The full timeout was not used."
 	}
@@ -500,6 +583,12 @@ func observations(f Facts) []Finding {
 		out = append(out, Finding{
 			Code: ObsNoLocalIPv6,
 			Text: "This host has no IPv6 route, so IPv6 addresses were not tried.",
+		})
+	}
+	if f.TLS.Certs > 1 {
+		out = append(out, Finding{
+			Code: ObsCertDiffers,
+			Text: fmt.Sprintf("%d addresses presented %d different certificates.", f.TLS.Checked, f.TLS.Certs),
 		})
 	}
 	return out

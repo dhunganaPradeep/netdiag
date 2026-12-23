@@ -4,7 +4,7 @@ A report is four phases. Read the diagnosis at the bottom, not the first non-PAS
 
 The default report is compact: a title, the target host, one line per phase, then the primary sentence, next steps, and, when present, "Also noteworthy" and "Observations". `-v` adds the lines under a row: DNS addresses and queries, TCP attempts, the certificate chain, redirect hops, and recorded response headers. That is where a redirect target and a `Server` header show up.
 
-netdiag runs on this machine, over the first address of each family. A pass here does not mean the customer's network, proxy, or TLS client is fine.
+netdiag runs on this machine. TCP and TLS check every address DNS returned, up to 8 per family, and HTTP runs over one of them. A pass here does not mean the customer's network, proxy, or TLS client is fine.
 
 `--insecure` prints a banner that does not depend on color: `WARNING: --insecure is set; certificate verification failures are reported as warnings`. Color is used only on a terminal, and only when `NO_COLOR` is unset or empty and `--no-color` was not passed. Windows output is plain text.
 
@@ -62,7 +62,7 @@ netdiag does not read the hosts file and does not apply `resolv.conf` `search` o
 
 ## TCP
 
-The port comes from the URL: 443 for https, 80 for http, and an explicit port wins. TCP dials the first address of each family at the same time. Later addresses stay on the DNS row and are not dialed. The winner is whichever handshake finishes first. If they finish together, IPv6 wins. TLS uses that socket, and the first HTTP hop uses it too. A redirect to another origin dials its own connection. The other socket from the race is closed.
+The port comes from the URL: 443 for https, 80 for http, and an explicit port wins. TCP dials every address at the same time, up to 8 of each family. The summary counts any address over that limit. The winner is whichever handshake finishes first. If they finish together, IPv6 wins. For https, TLS checks every connection that opened, and HTTP uses one that passed. For http, HTTP uses the winner and the others are closed. A redirect to another origin dials its own connection. `--ipv4` and `--ipv6` limit all of this, including redirects, to one family.
 
 | Outcome | What it means | What to check next |
 | --- | --- | --- |
@@ -70,6 +70,7 @@ The port comes from the URL: 443 for https, 80 for http, and an explicit port wi
 | PASS, both families | Both handshakes completed. The summary names the winner and both connect times. | Nothing in TCP. A browser may still have picked a different address from the DNS list. |
 | PASS, IPv6 not tried | This host has no route to global IPv6, and IPv4 connected. The summary lists the IPv6 addresses. They were not dialed. `obs.no_local_ipv6` does not change the exit code. | This machine's IPv6 route, when the service has to be reached over IPv6. The server was not at fault. |
 | WARN, one family failed | One handshake completed and the other did not. This is the broken-IPv6 case when this host has an IPv6 route, IPv6 times out, and IPv4 connects. TLS still runs, on the winner. | The failing family's address, route, and firewall. The working family shows the service itself is up. |
+| WARN, reachable on N of M addresses | Some addresses connected and others did not. Clients that are sent to a bad one fail, so this looks intermittent. The diagnosis names the addresses (`tcp.partial`). | The machine behind each address named, and whether it should still be in DNS. |
 | FAIL, no local IPv6 route | The target has no IPv4 address, and this host has no route to global IPv6. The server was not dialed. | IPv6 on this machine. |
 | FAIL, connection refused | A peer sent a reset. Something is reachable and is refusing the port. | The process listening on that port, and any firewall that rejects rather than drops. |
 | FAIL, timed out | No handshake before the deadline. The host may be up, slow, or dropping SYNs. | The address, the route, and firewalls that drop packets. Do not read this as a closed port. |
@@ -81,7 +82,7 @@ The port comes from the URL: 443 for https, 80 for http, and an explicit port wi
 
 A timeout does not prove the name is wrong (that is DNS), that the port is closed (that is a refusal), or that the host is powered off. It proves only that no handshake finished in time. Unreachable is different: some router, or this machine, actively reported that it could not forward the packet. Refusal is different again: a machine answered with a reset.
 
-Once one family connects, the other gets a short grace window: at least 250ms, three times the winner's connect time, and at most 1s, and never longer than the time still left on the phase deadline. If the deadline is what stops the wait, the row says timed out. If the grace window stops it, the row says the full timeout was not used.
+Once one address connects, the others share a short grace window: at least 250ms, three times the winner's connect time, and at most 1s, and never longer than the time still left on the phase deadline. If the deadline is what stops the wait, the row says timed out. If the grace window stops it, the row says the full timeout was not used.
 
 ### No local IPv6 route
 
@@ -95,7 +96,7 @@ Three cases:
 
 ## TLS
 
-TLS uses the socket TCP kept. It does not resolve or dial. The handshake completes even when the certificate is bad, and the chain is verified afterwards. A PASS means the chain is valid for this name and expires more than 30 days from now. It does not mean the certificate is unrevoked: OCSP and CRLs are not checked.
+TLS uses the sockets TCP opened. It does not resolve or dial. With more than one address, every connection is handshaken at the same time and the row describes the best one. Once one succeeds, the others get at least 1s, or three times its handshake. The handshake completes even when the certificate is bad, and the chain is verified afterwards. A PASS means the chain is valid for this name and expires more than 30 days from now. It does not mean the certificate is unrevoked: OCSP and CRLs are not checked.
 
 An `http://` URL is SKIP. TLS was not attempted. TCP FAIL or TCP SKIP is SKIP. TCP WARN still handshakes, on the winner.
 
@@ -104,6 +105,7 @@ An `http://` URL is SKIP. TLS was not attempted. TCP FAIL or TCP SKIP is SKIP. T
 | PASS, expires in Nd | The chain is trusted for this name and expiry is outside 30 days. | Nothing in TLS. If the request still fails, read HTTP. |
 | WARN, expires in Nd | The chain is valid and expires within 30 days, including on the 30th day. | Renew the certificate. The connection can still succeed. |
 | WARN, server negotiated TLS 1.0 or 1.1 | The handshake completed on a legacy protocol. The summary names the version. A certificate that also expires within 30 days is mentioned in the same line. | Why the server does not offer TLS 1.2 or 1.3. A disabled cipher (RC4, 3DES, static RSA) is a different row: no shared cipher. |
+| WARN, N of M addresses did worse | At least one address passed, and another failed or warned. The summary and the diagnosis name it (`tls.partial`). HTTP ran over a good address. | The certificate and TLS configuration on each address named. A renewal or a deploy that missed one server looks like this. |
 | FAIL, certificate expired | The leaf's notAfter is in the past. The summary says to check the local clock. | The clock on this machine, then the certificate's dates in the details. A wrong client clock is a common cause. |
 | FAIL, certificate not yet valid | The leaf's notBefore is in the future. The summary says to check the local clock. | The clock on this machine. A certificate issued "tomorrow" against a clock that is behind looks the same. |
 | FAIL, hostname mismatch | The leaf's SANs do not include this host. The summary lists the names that were presented. | The name in the URL, and whether the certificate was issued for a different host. An IP target is checked against IP SANs, and no SNI is sent. |
@@ -162,11 +164,11 @@ Priority, not the first non-PASS row:
 - **Secondary** is every other warning, in phase order, under "Also noteworthy". An `--insecure` downgrade on the first hop (`tls.insecure`) or a later hop (`http.insecure`) is always at least secondary, and primary when nothing outranks it.
 - **Observations** never change a status or the exit code. DNS is slow when the lookup takes more than 500ms. TCP connect time is the round-trip estimate, not a slow finding. The TLS handshake is slow when it takes more than three times that connect, and at least 50ms. Server processing is the time to first byte minus that connect. It is slow when that remainder is more than twice the connect, and at least 500ms. A sub-millisecond path does not flag. If TCP did not pass or warn, those two notes are omitted. A proxy variable, a Date skew over five minutes, and a missing IPv6 route when IPv4 connected are observations too.
 
-Every sentence is scoped to this host and, where a dial is the subject, to the first address of each family. The wording is a function of typed outcome codes, not of summary text.
+Every sentence is scoped to this host and, where a dial is the subject, to the addresses that were dialed. The wording is a function of typed outcome codes, not of summary text.
 
 ### ok
 
-From this host, no fault was detected over the first address of each family. Run netdiag from the customer's network, check that client's proxy, DNS, and TLS configuration, and remember an intermittent fault can depend on an address this run did not dial.
+From this host, no fault was detected over any address that was checked. Run netdiag from the customer's network, and check that client's proxy, DNS, and TLS configuration. HTTP ran over one address, so a fault in one backend's application can still be intermittent.
 
 ### run.interrupted
 
@@ -226,19 +228,19 @@ The DNS phase failed or warned without an outcome code. Read the DNS row. The se
 
 ### tcp.timeout
 
-The connection timed out over the first address of each family that was dialed. A timeout is not a closed port.
+The connection timed out over every address that was dialed. A timeout is not a closed port.
 
 ### tcp.refused
 
-The connection was refused over the first address of each family that was dialed. Something is reachable and is rejecting the port.
+The connection was refused over every address that was dialed. Something is reachable and is rejecting the port.
 
 ### tcp.network_unreachable
 
-There is no route to that network over the first address of each family that was dialed.
+There is no route to that network over every address that was dialed.
 
 ### tcp.host_unreachable
 
-There is no route to that host over the first address of each family that was dialed.
+There is no route to that host over every address that was dialed.
 
 ### tcp.no_response
 
@@ -250,11 +252,15 @@ The dial failed and did not match a more specific TCP code.
 
 ### tcp.both
 
-Neither family's first address completed a handshake, and the two failures differ. Start with a refusal or an unreachable result.
+No address completed a handshake, and they did not all fail the same way. Start with a refusal or an unreachable result.
 
 ### tcp.no_address
 
-There was no address to dial.
+There was no address to dial. With `--ipv4` or `--ipv6`, the name has no address of that family.
+
+### tcp.partial
+
+Some addresses completed a TCP handshake and others did not. The sentence names up to three of the bad ones and why each failed. Later phases ran over an address that connected. This is a common cause of "it fails sometimes": check the machine behind each address named, and take it out of DNS or the load balancer until it answers.
 
 ### tcp.no_local_ipv6
 
@@ -270,51 +276,51 @@ The TCP phase failed or warned without an outcome code. Read the TCP row.
 
 ### tcp.v6_timeout
 
-The first IPv6 address timed out and IPv4 connected. This host had an IPv6 route. Check that route and the firewall. The service answered on IPv4 from this host.
+IPv6 timed out and IPv4 connected. This host had an IPv6 route. Check that route and the firewall. The service answered on IPv4 from this host.
 
 ### tcp.v4_timeout
 
-The first IPv4 address timed out and IPv6 connected.
+IPv4 timed out and IPv6 connected.
 
 ### tcp.v6_refused
 
-The first IPv6 address refused the connection and IPv4 connected.
+IPv6 refused the connection and IPv4 connected.
 
 ### tcp.v4_refused
 
-The first IPv4 address refused the connection and IPv6 connected.
+IPv4 refused the connection and IPv6 connected.
 
 ### tcp.v6_network_unreachable
 
-The first IPv6 address had no route to the network and IPv4 connected.
+IPv6 had no route to the network and IPv4 connected.
 
 ### tcp.v4_network_unreachable
 
-The first IPv4 address had no route to the network and IPv6 connected.
+IPv4 had no route to the network and IPv6 connected.
 
 ### tcp.v6_host_unreachable
 
-The first IPv6 address had no route to the host and IPv4 connected.
+IPv6 had no route to the host and IPv4 connected.
 
 ### tcp.v4_host_unreachable
 
-The first IPv4 address had no route to the host and IPv6 connected.
+IPv4 had no route to the host and IPv6 connected.
 
 ### tcp.v6_no_response
 
-The first IPv6 address did not answer within the grace window and IPv4 connected. The full timeout was not used.
+IPv6 did not answer within the grace window and IPv4 connected. The full timeout was not used.
 
 ### tcp.v4_no_response
 
-The first IPv4 address did not answer within the grace window and IPv6 connected. The full timeout was not used.
+IPv4 did not answer within the grace window and IPv6 connected. The full timeout was not used.
 
 ### tcp.v6_other
 
-The first IPv6 address failed to connect and IPv4 connected.
+IPv6 failed to connect and IPv4 connected.
 
 ### tcp.v4_other
 
-The first IPv4 address failed to connect and IPv6 connected.
+IPv4 failed to connect and IPv6 connected.
 
 ### tls.expired
 
@@ -391,6 +397,10 @@ The certificate expires within 30 days. Renew it. The connection can still succe
 ### tls.legacy_protocol
 
 The server negotiated TLS 1.0 or 1.1.
+
+### tls.partial
+
+At least one address passed TLS and at least one did worse. The sentence names up to three and the problem on each. The TLS row and HTTP use a good address. Check the certificate and TLS configuration on each address named: a renewal or a deploy may have missed it. When every address fails, the code is the failure itself.
 
 ### tls.insecure
 
@@ -486,7 +496,7 @@ The HTTP phase failed or warned without an outcome code. Read the HTTP row. The 
 
 ### Observations
 
-`obs.slow_dns` is a lookup over 500ms. `obs.slow_tls` is a handshake over three times the TCP connect time, and at least 50ms. `obs.slow_processing` is server time (first byte minus that connect) over twice the connect, and at least 500ms. Connect time itself is not an observation. `obs.proxy` names `HTTP_PROXY`, `HTTPS_PROXY`, or `NO_PROXY` when one of them is set: netdiag connected directly, and the customer's client may use a proxy. `obs.date_skew` says how far this clock is from the server Date header when that gap is over five minutes and an expired or not-yet-valid certificate sentence has not already said so. `obs.no_local_ipv6` says this host has no IPv6 route, so IPv6 addresses were not tried. It is recorded when IPv4 connected. It does not change a status or the exit code. The `tcp.no_local_ipv6` failure already states that fact, and does not repeat it as an observation.
+`obs.slow_dns` is a lookup over 500ms. `obs.slow_tls` is a handshake over three times the TCP connect time, and at least 50ms. `obs.slow_processing` is server time (first byte minus that connect) over twice the connect, and at least 500ms. Connect time itself is not an observation. `obs.proxy` names `HTTP_PROXY`, `HTTPS_PROXY`, or `NO_PROXY` when one of them is set: netdiag connected directly, and the customer's client may use a proxy. `obs.date_skew` says how far this clock is from the server Date header when that gap is over five minutes and an expired or not-yet-valid certificate sentence has not already said so. `obs.no_local_ipv6` says this host has no IPv6 route, so IPv6 addresses were not tried. It is recorded when IPv4 connected. It does not change a status or the exit code. The `tcp.no_local_ipv6` failure already states that fact, and does not repeat it as an observation. `obs.cert_differs` says the addresses presented different leaf certificates. That is normal during a renewal or behind a mixed set of servers, so it does not change a status.
 
 ## Worked examples
 
@@ -516,6 +526,8 @@ The HTTP phase failed or warned without an outcome code. Read the HTTP row. The 
 | `tls-wrong-host` | certificate is for another name | `tls.hostname_mismatch` | 2 |
 | `tls-incomplete-chain` | intermediate was not sent | `tls.incomplete_chain` | 2 |
 | `tls-plain-http` | HTTP bytes on the TLS port | `tls.plain_http` | 2 |
+| `tls-mixed-address` | IPv4 serves a valid certificate and IPv6 an expired one; skipped when the IPv6 listener did not bind | `tls.partial` | 1 |
+| `tls-cert-differs` | each family serves its own valid certificate; adds `obs.cert_differs`; skipped when the IPv6 listener did not bind | `ok` | 0 |
 | `tls-legacy` | TLS 1.0; the client warns and still fetches | `tls.legacy_protocol` | 1 |
 | `tls-no-cipher` | no cipher in common | `tls.no_shared_cipher` | 2 |
 | `tls-alert` | fatal alert | `tls.alert` | 2 |
@@ -552,7 +564,9 @@ Read `diagnosis` the same way as the sentences at the bottom of the human report
 
 `phases` is always dns, tcp, tls, http, in that order. A phase that did not run is SKIP with a reason in `details.reason`. Every duration in the document is an integer number of microseconds, truncated toward zero: `duration_us` on the phase, and the timers inside `details` (`ttfb_us`, `total_us`, `grace_us`, query `duration_us`, hop `dns_us` / `connect_us` / `tls_us` / `ttfb_us`). `skew_us` is signed (local clock minus the Date header). A loopback run of a few milliseconds stays visible; integer milliseconds would have rounded the fast phases to 0. There is no `_ms` field.
 
-`options.insecure` is the `--insecure` flag. `options.show_query` means query values were kept; token shapes are still `REDACTED`. `options.dns_degraded` means the system resolver could not tell NXDOMAIN from NODATA. The human banners are not printed in this mode.
+`options.insecure` is the `--insecure` flag. `options.show_query` means query values were kept; token shapes are still `REDACTED`. `options.dns_degraded` means the system resolver could not tell NXDOMAIN from NODATA. `options.family` is `v4` or `v6` when `--ipv4` or `--ipv6` was set, and empty otherwise. The human banners are not printed in this mode.
+
+In the TCP details, `attempts` has one entry per address, `winner_address` is the one that connected first, and `addresses_omitted` counts addresses over the limit. In the TLS details, `address` is the one the other fields describe. `addresses` lists every handshake when more than one address connected, with its status, class, and certificate fingerprint.
 
 `target.url` and `target.host` are redacted. `host.ipv6_route` is a boolean about this machine: a UDP connect found a route to global IPv6. It is always present. `tool.version` is the build's `git describe` string, or `dev` when the binary was not linked with it.
 

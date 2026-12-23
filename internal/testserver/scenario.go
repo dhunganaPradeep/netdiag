@@ -19,6 +19,9 @@ const (
 	// HostileCN is the same sequence used as a certificate common name.
 	HostileCN = "edge\x1b[31m\u202e\u2066box"
 
+	hostMixed   = "mixed.test"
+	hostDiffers = "differs.test"
+
 	fastTimeout = 2 * time.Second
 	slowTimeout = 150 * time.Millisecond
 )
@@ -147,6 +150,8 @@ func catalog() []Scenario {
 		cert("tls-incomplete-chain", "leaf without its intermediate", "chainmiss.test", "incomplete", tlsFail("tls.incomplete_chain")),
 		special("tls-plain-http", "HTTP response on the TLS port", "plain.test", "plain", dnsA, tlsFail("tls.plain_http")),
 		cert("tls-legacy", "server offers only TLS 1.0; the client reports that as a warning", "legacy.test", "legacy", tlsWarn("tls.legacy_protocol")),
+		https("tls-mixed-address", "IPv4 serves a valid certificate and IPv6 an expired one", hostMixed, dnsDual, tlsPartial()).v6(),
+		https("tls-cert-differs", "each family serves its own valid certificate", hostDiffers, dnsDual, ok).v6(),
 		cert("tls-no-cipher", "server offers no cipher the client shares", "nocipher.test", "nocipher", tlsFail("tls.no_shared_cipher")),
 		special("tls-alert", "server sends a fatal TLS alert", "alert.test", "alert", dnsA, tlsFail("tls.alert")),
 		special("tls-reset-handshake", "RST after the client hello", "reset-hs.test", "reseths", dnsA, tlsFail("tls.closed")),
@@ -318,6 +323,9 @@ func tlsWarn(code string) expect {
 		Diagnosis: code, Exit: 1,
 	}
 }
+
+// tlsPartial is one good address and one bad one. HTTP runs over the good one.
+func tlsPartial() expect { return tlsWarn("tls.partial") }
 
 func httpWarn(code string) expect {
 	return expect{

@@ -38,6 +38,9 @@ type Options struct {
 	Roots *x509.CertPool
 	// Resolver looks up a redirect target. Nil fails a hop that needs a name.
 	Resolver dns.Resolver
+	// Family is tcp.FamilyV4 or tcp.FamilyV6 when redirect hops must stay on one
+	// family. Empty dials both.
+	Family string
 	// Now is the clock for Date skew and fresh TLS verification. Nil means time.Now.
 	Now func() time.Time
 	// Getenv reads proxy variables. Nil means os.Getenv.
@@ -144,6 +147,7 @@ func (c *Check) execute(ctx context.Context) check.Result {
 		wantTLS:  useTLS,
 		conn:     conn,
 		resolver: c.opts.Resolver,
+		family:   c.opts.Family,
 		tlsOpts: tlsdiag.Options{
 			Insecure: c.opts.Insecure,
 			Roots:    c.opts.Roots,

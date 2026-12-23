@@ -55,11 +55,12 @@
     "Options": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["insecure", "show_query", "dns_degraded"],
+      "required": ["insecure", "show_query", "dns_degraded", "family"],
       "properties": {
         "insecure": {"type": "boolean"},
         "show_query": {"type": "boolean"},
-        "dns_degraded": {"type": "boolean"}
+        "dns_degraded": {"type": "boolean"},
+        "family": {"type": "string", "enum": ["", "v4", "v6"], "description": "Set by --ipv4 or --ipv6."}
       }
     },
     "Phase": {
@@ -146,13 +147,15 @@
     "TCPDetails": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["port", "winner", "grace_us", "attempts", "reason", "error"],
+      "required": ["port", "winner", "winner_address", "grace_us", "attempts", "addresses_omitted", "reason", "error"],
       "properties": {
         "port": {"type": "string"},
         "winner": {"type": "string"},
+        "winner_address": {"type": "string"},
         "grace_us": {"type": "integer", "minimum": 0},
         "attempts": {"type": "array", "items": {"$ref": "#/$defs/TCPAttempt"}},
         "not_tried": {"type": "array", "items": {"type": "string"}, "description": "IPv6 addresses not dialed because this host has no route to global IPv6. Omitted when empty."},
+        "addresses_omitted": {"type": "integer", "minimum": 0, "description": "Addresses over the per-family cap, not dialed."},
         "reason": {"type": "string"},
         "error": {"type": "string"}
       }
@@ -172,7 +175,7 @@
     "TLSDetails": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["protocol", "cipher", "alpn", "certificates", "class", "insecure", "days_to_expiry", "reason", "error"],
+      "required": ["protocol", "cipher", "alpn", "certificates", "class", "insecure", "days_to_expiry", "address", "reason", "error"],
       "properties": {
         "protocol": {"type": "string"},
         "cipher": {"type": "string"},
@@ -181,7 +184,23 @@
         "class": {"type": "string"},
         "insecure": {"type": "boolean"},
         "days_to_expiry": {"type": ["integer", "null"]},
+        "address": {"type": "string", "description": "The address the other fields describe."},
+        "addresses": {"type": "array", "items": {"$ref": "#/$defs/TLSAddress"}, "description": "One entry per handshake. Omitted unless more than one address connected."},
         "reason": {"type": "string"},
+        "error": {"type": "string"}
+      }
+    },
+    "TLSAddress": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["address", "status", "class", "fingerprint_sha256", "not_after", "duration_us", "error"],
+      "properties": {
+        "address": {"type": "string"},
+        "status": {"type": "string"},
+        "class": {"type": "string"},
+        "fingerprint_sha256": {"type": "string"},
+        "not_after": {"type": "string"},
+        "duration_us": {"type": "integer", "minimum": 0},
         "error": {"type": "string"}
       }
     },

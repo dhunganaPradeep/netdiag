@@ -111,6 +111,7 @@ func execute(parent context.Context, cfg config, stdout, stderr io.Writer, ctor 
 			Scheme:      tgt.Scheme,
 			Port:        tgt.Port,
 			IPv6Route:   ipv6Route,
+			Family:      cfg.family,
 		}, code)
 	}
 	noColorValue, noColorSet := os.LookupEnv("NO_COLOR")
@@ -207,6 +208,10 @@ func (c constructors) runPhases(ctx context.Context, cfg config, tgt target.Targ
 		return nil, false, errors.New("tcp check was not constructed")
 	}
 	tcpC.SetRoute(route)
+	tcpC.SetFamily(cfg.family)
+	if tgt.Scheme == target.SchemeHTTPS {
+		tcpC.KeepLosers()
+	}
 	tcpRes, stopped := runPhase(1, tcpC.Run)
 	if stopped {
 		return results, interrupted, nil
@@ -230,6 +235,7 @@ func (c constructors) runPhases(ctx context.Context, cfg config, tgt target.Targ
 		Insecure:     cfg.insecure,
 		Roots:        cfg.roots,
 		Resolver:     dnsC.Resolver(),
+		Family:       cfg.family,
 		Getenv:       c.getenv,
 	})
 	if _, stopped = runPhase(3, httpC.Run); stopped {

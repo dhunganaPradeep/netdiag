@@ -33,7 +33,7 @@ func TestDiagnoseTable(t *testing.T) {
 			name:    "all pass",
 			facts:   ready(),
 			code:    "ok",
-			primary: "From this host, no fault was detected over the first address of each family.",
+			primary: "From this host, no fault was detected over any address that was checked.",
 			next:    "Run netdiag from the customer's network.",
 		},
 		{
@@ -44,7 +44,7 @@ func TestDiagnoseTable(t *testing.T) {
 				return f
 			}(),
 			code:    "ok",
-			primary: "From this host, no fault was detected over the first address of each family.",
+			primary: "From this host, no fault was detected over any address that was checked.",
 			obs:     []string{"obs.proxy"},
 		},
 		{
@@ -130,7 +130,50 @@ func TestDiagnoseTable(t *testing.T) {
 				return f
 			}(),
 			code:    "tcp.v6_network_unreachable",
-			primary: "From this host, the first IPv6 address was not reachable (no route to the network) and IPv4 connected.",
+			primary: "From this host, IPv6 was not reachable (no route to the network) and IPv4 connected.",
+		},
+		{
+			name: "one address refuses",
+			facts: func() Facts {
+				f := ready()
+				f.TCP.Status = check.StatusWarn
+				f.TCP.Code = "tcp.partial"
+				f.TCP.Dialed = 3
+				f.TCP.Failed = []BadAddress{{IP: "192.0.2.3", Class: tcp.OutcomeRefused}}
+				return f
+			}(),
+			code:    "tcp.partial",
+			primary: "From this host, 1 of 3 addresses did not complete a TCP handshake: 192.0.2.3 (refused).",
+		},
+		{
+			name: "many addresses refuse",
+			facts: func() Facts {
+				f := ready()
+				f.TCP.Status = check.StatusWarn
+				f.TCP.Code = "tcp.partial"
+				f.TCP.Dialed = 6
+				for _, ip := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"} {
+					f.TCP.Failed = append(f.TCP.Failed, BadAddress{IP: ip, Class: tcp.OutcomeTimeout})
+				}
+				return f
+			}(),
+			code:    "tcp.partial",
+			primary: "From this host, 5 of 6 addresses did not complete a TCP handshake: 192.0.2.1 (timed out), 192.0.2.2 (timed out), 192.0.2.3 (timed out), and 2 more.",
+		},
+		{
+			name: "one address has an expired certificate",
+			facts: func() Facts {
+				f := ready()
+				f.TLS.Status = check.StatusWarn
+				f.TLS.Code = "tls.partial"
+				f.TLS.Checked = 2
+				f.TLS.Certs = 2
+				f.TLS.Worse = []BadAddress{{IP: "2001:db8::3", Class: tlsdiag.ClassExpired}}
+				return f
+			}(),
+			code:    "tls.partial",
+			primary: "From this host, 1 of 2 addresses did worse than the others in TLS: 2001:db8::3 (certificate expired).",
+			obs:     []string{ObsCertDiffers},
 		},
 		{
 			name: "tls expired no date",
@@ -629,6 +672,39 @@ func TestCollectNoLocalIPv6(t *testing.T) {
 	}
 }
 
+func TestCollectAddresses(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cret-value"
+	got := Collect([]check.Result{{
+		Name: "tcp", Status: check.StatusWarn, Code: "tcp.partial",
+		Details: tcp.Details{Attempts: []tcp.Attempt{
+			{Family: tcp.FamilyV4, Address: "192.0.2.1:443", Outcome: tcp.OutcomeConnected},
+			{Family: tcp.FamilyV4, Address: "192.0.2.2:443", Outcome: tcp.OutcomeRefused, Error: secret},
+			{Family: tcp.FamilyV4, Address: secret, Outcome: tcp.OutcomeOther},
+		}},
+	}, {
+		Name: "tls", Status: check.StatusWarn, Code: "tls.partial",
+		Details: tlsdiag.Details{Address: "192.0.2.1:443", Addresses: []tlsdiag.AddressResult{
+			{Address: "192.0.2.1:443", Status: check.StatusPass, Class: tlsdiag.ClassValid, FingerprintSHA256: "aa"},
+			{Address: "192.0.2.4:443", Status: check.StatusFail, Class: tlsdiag.ClassExpired, FingerprintSHA256: "bb", Error: secret},
+		}},
+	}})
+	if got.TCP.Dialed != 3 || len(got.TCP.Failed) != 2 || got.TCP.Failed[0].IP != "192.0.2.2" || got.TCP.Failed[1].IP != "" {
+		t.Fatalf("tcp %+v", got.TCP)
+	}
+	if got.TLS.Certs != 2 || len(got.TLS.Worse) != 1 || got.TLS.Worse[0] != (BadAddress{IP: "192.0.2.4", Class: tlsdiag.ClassExpired}) {
+		t.Fatalf("tls %+v", got.TLS)
+	}
+	d := Diagnose(got)
+	text := d.Primary
+	for _, item := range append(d.Secondary, d.Observations...) {
+		text += item.Text
+	}
+	if strings.Contains(text, secret) {
+		t.Fatalf("leaked: %s", text)
+	}
+}
+
 func TestCollectCodes(t *testing.T) {
 	t.Parallel()
 	days := 12
@@ -743,14 +819,14 @@ func factsFor(code string) Facts {
 			return f
 		}
 		return dnsFail(code)
-	case strings.HasPrefix(code, "tcp.v"):
+	case code == "tcp.partial", strings.HasPrefix(code, "tcp.v"):
 		f := ready()
 		f.TCP.Status = check.StatusWarn
 		f.TCP.Code = code
 		return f
 	case strings.HasPrefix(code, "tcp."):
 		return tcpFail(code)
-	case code == "tls.expiring" || code == "tls.legacy_protocol":
+	case code == "tls.expiring" || code == "tls.legacy_protocol" || code == "tls.partial":
 		return tlsWarn(code, strings.TrimPrefix(code, "tls."), "TLS 1.0")
 	case strings.HasPrefix(code, "tls."):
 		return tlsFail(code, strings.TrimPrefix(code, "tls."))

@@ -187,6 +187,11 @@ func Start(ctx context.Context, opt Options) (*Server, error) {
 		_ = srv.Close()
 		return nil, err
 	}
+	v6Certs, err := issueV6Certs(auth, now)
+	if err != nil {
+		_ = srv.Close()
+		return nil, err
+	}
 	if err := finishURLs(rows, ports); err != nil {
 		_ = srv.Close()
 		return nil, err
@@ -260,7 +265,14 @@ func Start(ctx context.Context, opt Options) (*Server, error) {
 	srv.httpsAccepts = counted
 	go func() { _ = httpsSrv.Serve(tls.NewListener(counted, cfg)) }()
 	if v6Ln != nil {
-		go func() { _ = httpsSrv.Serve(tls.NewListener(v6Ln, cfg)) }()
+		cfg6 := cfg.Clone()
+		cfg6.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if cert, ok := v6Certs[hello.ServerName]; ok {
+				return cert, nil
+			}
+			return cfg.GetCertificate(hello)
+		}
+		go func() { _ = httpsSrv.Serve(tls.NewListener(v6Ln, cfg6)) }()
 	}
 	if ln := listeners["v6drop"]; ln != nil {
 		go func() { _ = httpsSrv.Serve(tls.NewListener(ln, cfg)) }()
@@ -564,6 +576,19 @@ func issueCerts(auth certs.Authority, rows []Scenario, now time.Time) (map[strin
 		out[host] = &cert
 	}
 	return bundles, out, nil
+}
+
+// issueV6Certs are the certificates only the IPv6 listener presents.
+func issueV6Certs(auth certs.Authority, now time.Time) (map[string]*tls.Certificate, error) {
+	out := map[string]*tls.Certificate{}
+	for host, kind := range map[string]string{hostMixed: certs.KindExpired, hostDiffers: certs.KindValid} {
+		bundle, err := auth.Issue(certs.Request{Kind: kind, Host: host, Now: now})
+		if err != nil {
+			return nil, fmt.Errorf("certificate %s: %w", host, err)
+		}
+		out[host] = &bundle.Server
+	}
+	return out, nil
 }
 
 func certKind(kind string) string {

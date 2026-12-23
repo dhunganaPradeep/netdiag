@@ -70,6 +70,8 @@ type TCPDetails struct {
 	Port string `json:"port"`
 	// Winner is the family whose connection was kept. Empty when nothing connected.
 	Winner string `json:"winner"`
+	// WinnerAddress is the host:port whose connection was kept.
+	WinnerAddress string `json:"winner_address"`
 	// GraceUS is the grace window that cut off the losing dial, in integer microseconds.
 	GraceUS int64 `json:"grace_us"`
 	// Attempts are the dials.
@@ -77,13 +79,15 @@ type TCPDetails struct {
 	// NotTried lists IPv6 addresses that were not dialed because this host
 	// has no route to global IPv6. Omitted when empty.
 	NotTried []string `json:"not_tried,omitempty"`
+	// Omitted is how many addresses were over the per-family cap and not dialed.
+	Omitted int `json:"addresses_omitted"`
 	// Reason is why the phase was skipped, when it was.
 	Reason string `json:"reason"`
 	// Error is the redacted phase error, or empty.
 	Error string `json:"error"`
 }
 
-// TCPAttempt is one family's dial.
+// TCPAttempt is one address's dial.
 type TCPAttempt struct {
 	// Family is v4 or v6.
 	Family string `json:"family"`
@@ -113,9 +117,32 @@ type TLSDetails struct {
 	Insecure bool `json:"insecure"`
 	// DaysToExpiry is days until the leaf notAfter. Null when there is no leaf.
 	DaysToExpiry *int `json:"days_to_expiry"`
+	// Address is the host:port the fields above describe.
+	Address string `json:"address"`
+	// Addresses is one entry per handshake when more than one address connected.
+	// Omitted otherwise.
+	Addresses []TLSAddress `json:"addresses,omitempty"`
 	// Reason is why the phase was skipped, when it was.
 	Reason string `json:"reason"`
 	// Error is the redacted phase error, or empty.
+	Error string `json:"error"`
+}
+
+// TLSAddress is one address's handshake.
+type TLSAddress struct {
+	// Address is the host:port that was dialed.
+	Address string `json:"address"`
+	// Status is PASS, WARN, or FAIL.
+	Status string `json:"status"`
+	// Class is the stable classification id.
+	Class string `json:"class"`
+	// FingerprintSHA256 is the leaf fingerprint, or empty without a certificate.
+	FingerprintSHA256 string `json:"fingerprint_sha256"`
+	// NotAfter is the leaf's expiry, RFC 3339, or empty without a certificate.
+	NotAfter string `json:"not_after"`
+	// DurationUS is how long the handshake ran, in integer microseconds.
+	DurationUS int64 `json:"duration_us"`
+	// Error is the redacted error, or empty.
 	Error string `json:"error"`
 }
 
@@ -299,6 +326,8 @@ func tcpDetail(res check.Result) TCPDetails {
 	}
 	out.Port = clean(d.Port)
 	out.Winner = clean(d.Winner)
+	out.WinnerAddress = clean(d.WinnerAddress)
+	out.Omitted = d.Omitted
 	out.GraceUS = durationUS(d.Grace)
 	out.Reason = clean(d.Reason)
 	if len(d.NotTried) > 0 {
@@ -343,6 +372,18 @@ func tlsDetail(res check.Result) TLSDetails {
 	out.Class = clean(d.Class)
 	out.Insecure = d.Insecure
 	out.DaysToExpiry = cloneInt(d.DaysToExpiry)
+	out.Address = clean(d.Address)
+	for _, a := range d.Addresses {
+		out.Addresses = append(out.Addresses, TLSAddress{
+			Address:           clean(a.Address),
+			Status:            clean(string(a.Status)),
+			Class:             clean(a.Class),
+			FingerprintSHA256: clean(a.FingerprintSHA256),
+			NotAfter:          clean(a.NotAfter),
+			DurationUS:        durationUS(a.Duration),
+			Error:             clean(a.Error),
+		})
+	}
 	out.Reason = clean(d.Reason)
 	out.Certificates = make([]TLSCert, 0, len(d.Certificates))
 	for _, c := range d.Certificates {

@@ -37,6 +37,9 @@ const (
 	// ReasonDNSFailed is Details.Reason when DNS failed and TCP did not dial.
 	ReasonDNSFailed = "dns failed"
 
+	// MaxPerFamily is how many addresses of one family are dialed, all at once.
+	MaxPerFamily = 8
+
 	graceFloor = 250 * time.Millisecond
 	graceCeil  = time.Second
 )
@@ -47,7 +50,7 @@ type Dialer interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 }
 
-// Attempt is one family's dial, successful or not.
+// Attempt is one address's dial, successful or not.
 type Attempt struct {
 	// Family is v4 or v6.
 	Family string `json:"family"`
@@ -68,10 +71,16 @@ type Details struct {
 	Port string `json:"port"`
 	// Winner is the family whose connection was kept. Empty when nothing connected.
 	Winner string `json:"winner,omitempty"`
-	// Grace is the grace window that cut off the losing dial. Zero otherwise.
+	// WinnerAddress is the host:port whose connection was kept.
+	WinnerAddress string `json:"winner_address,omitempty"`
+	// Grace is the grace window that cut off a losing dial. Zero otherwise.
 	Grace time.Duration `json:"-"`
-	// Attempts are the dials, IPv6 first when both families were considered.
+	// Attempts are the dials, IPv6 first, in DNS order within a family.
 	Attempts []Attempt `json:"attempts"`
+	// Omitted is how many addresses were over MaxPerFamily and not dialed.
+	Omitted int `json:"addresses_omitted,omitempty"`
+	// OnlyFamily is v4 or v6 when --ipv4 or --ipv6 limited the dial.
+	OnlyFamily string `json:"only_family,omitempty"`
 	// NotTried lists IPv6 addresses that were not dialed because this host
 	// has no route to global IPv6. Empty when IPv6 was dialed or DNS returned none.
 	NotTried []string `json:"not_tried,omitempty"`
@@ -85,13 +94,24 @@ type Check struct {
 	dns    check.Result
 	dialer Dialer
 	route  RouteProbe
+	only   string
+	keep   bool
 
 	nowFn   func() time.Time
 	afterFn func(time.Duration) <-chan time.Time
 	untilFn func(time.Time) time.Duration
 
-	mu   sync.Mutex
-	conn net.Conn
+	mu     sync.Mutex
+	conns  []AddrConn
+	winner int
+}
+
+// AddrConn is one open connection and the address it reached.
+type AddrConn struct {
+	// Address is the host:port that was dialed.
+	Address string
+	// Conn is nil once it has been transferred.
+	Conn net.Conn
 }
 
 type planned struct {
@@ -114,7 +134,14 @@ func New(tgt target.Target, dnsResult check.Result, d Dialer) *Check {
 // Name returns the stable phase id.
 func (c *Check) Name() string { return "tcp" }
 
-// Run dials the first address of each family. A failure is a Result, not a Go error.
+// SetFamily limits the dial to FamilyV4 or FamilyV6. Empty dials both.
+func (c *Check) SetFamily(family string) { c.only = family }
+
+// KeepLosers leaves every connection open for TakeAll. Without it, Run closes
+// all of them except the winner.
+func (c *Check) KeepLosers() { c.keep = true }
+
+// Run dials every address, up to MaxPerFamily of each family. A failure is a Result, not a Go error.
 // The winning connection stays open until Conn or Close.
 func (c *Check) Run(ctx context.Context) check.Result {
 	if ctx == nil {
@@ -124,10 +151,12 @@ func (c *Check) Run(ctx context.Context) check.Result {
 		c.dialer = &net.Dialer{}
 	}
 	start := c.now()
-	res, conn := c.run(ctx)
+	res, conns, winner, won := c.run(ctx)
 	res.Duration = c.since(start)
-	if conn != nil {
-		c.store(conn)
+	if winner >= 0 {
+		// The phase is the winning dial, not the wait for the other addresses.
+		res.Duration = won
+		c.store(conns, winner)
 	}
 	return res
 }
@@ -137,120 +166,175 @@ func (c *Check) Run(ctx context.Context) check.Result {
 func (c *Check) Conn() net.Conn {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	conn := c.conn
-	c.conn = nil
+	if c.winner < 0 || c.winner >= len(c.conns) {
+		return nil
+	}
+	conn := c.conns[c.winner].Conn
+	c.conns[c.winner].Conn = nil
 	return conn
 }
 
-// Close closes the winning connection if Conn has not taken it.
-func (c *Check) Close() error {
-	conn := c.Conn()
-	if conn == nil {
-		return nil
-	}
-	if err := conn.Close(); err != nil {
-		return fmt.Errorf("close tcp connection: %w", err)
-	}
-	return nil
-}
-
-func (c *Check) store(conn net.Conn) {
+// TakeAll transfers every open connection, in attempt order. The caller must
+// close them. winner is the index of the winning connection, or -1.
+func (c *Check) TakeAll() (conns []AddrConn, winner int) {
 	c.mu.Lock()
-	old := c.conn
-	c.conn = conn
-	c.mu.Unlock()
-	if old != nil && old != conn {
-		_ = old.Close()
+	defer c.mu.Unlock()
+	winner = -1
+	for i, ac := range c.conns {
+		if ac.Conn == nil {
+			continue
+		}
+		if i == c.winner {
+			winner = len(conns)
+		}
+		conns = append(conns, ac)
 	}
+	c.conns = nil
+	return conns, winner
 }
 
-func (c *Check) run(ctx context.Context) (check.Result, net.Conn) {
-	plans, early := c.prepare()
+// Close closes every connection that has not been transferred.
+func (c *Check) Close() error {
+	conns, _ := c.TakeAll()
+	var first error
+	for _, ac := range conns {
+		if err := ac.Conn.Close(); err != nil && first == nil {
+			first = fmt.Errorf("close tcp connection: %w", err)
+		}
+	}
+	return first
+}
+
+func (c *Check) store(conns []AddrConn, winner int) {
+	_ = c.Close()
+	c.mu.Lock()
+	c.conns = conns
+	c.winner = winner
+	c.mu.Unlock()
+}
+
+// run returns the open connections, the winner's index in them, and how long
+// the winning dial took. The index is -1 when nothing connected.
+func (c *Check) run(ctx context.Context) (check.Result, []AddrConn, int, time.Duration) {
+	plans, omitted, early := c.prepare()
 	if early != nil {
-		return *early, nil
+		return *early, nil, -1, 0
 	}
 	plans, skipped := c.dropUnroutableV6(ctx, plans)
 	if len(plans) == 0 {
 		if len(skipped) > 0 {
-			return noLocalIPv6(c.target.Port, skipped), nil
+			return noLocalIPv6(c.target.Port, skipped), nil, -1, 0
 		}
-		res := failEarly(c.target.Port, "no address to dial")
-		return res, nil
+		return failEarly(c.target.Port, "no address to dial"), nil, -1, 0
 	}
-	pending := make([]dialSpec, 0, len(plans))
-	for _, p := range plans {
+	var pending []dialSpec
+	var from []int
+	for i, p := range plans {
 		if !p.ready {
 			pending = append(pending, p.spec)
+			from = append(from, i)
 		}
 	}
-	winner, dialed, grace := c.execute(ctx, pending)
-	for i := range plans {
-		if plans[i].ready {
-			continue
+	won, dialed, grace := c.execute(ctx, pending)
+	var conns []AddrConn
+	winner := -1
+	for k, res := range dialed {
+		if res.conn != nil {
+			switch {
+			case k == won:
+				winner = len(conns)
+				conns = append(conns, AddrConn{Address: pending[k].address, Conn: res.conn})
+			case c.keep:
+				conns = append(conns, AddrConn{Address: pending[k].address, Conn: res.conn})
+			default:
+				_ = res.conn.Close()
+			}
+			res.conn = nil
 		}
-		plans[i].res = dialed[plans[i].spec.family]
+		plans[from[k]].res = res
 	}
 	attempts, causes := toAttempts(plans)
-	res := assemble(c.target.Port, attempts, causes, winner, grace, skipped)
-	var conn net.Conn
-	if winner != "" {
-		conn = dialed[winner].conn
+	det := Details{Port: c.target.Port, Grace: grace, NotTried: skipped, Omitted: omitted, OnlyFamily: c.only}
+	var took time.Duration
+	if won >= 0 {
+		det.Winner = pending[won].family
+		det.WinnerAddress = pending[won].address
+		took = nonNeg(dialed[won].dur)
 	}
-	return res, conn
+	return assemble(det, attempts, causes), conns, winner, took
 }
 
-func (c *Check) prepare() ([]planned, *check.Result) {
+func (c *Check) prepare() ([]planned, int, *check.Result) {
 	port := c.target.Port
 	if port == "" {
 		res := failEarly(port, "missing port")
-		return nil, &res
+		return nil, 0, &res
 	}
 	switch c.dns.Status {
 	case check.StatusFail:
 		res := skipResult(port, ReasonDNSFailed)
-		return nil, &res
+		return nil, 0, &res
 	case check.StatusSkip:
 		if c.target.IPLiteral {
 			spec, err := literalSpec(c.target)
 			if err != nil {
 				res := failEarly(port, err.Error())
-				return nil, &res
+				return nil, 0, &res
 			}
-			return []planned{{spec: spec}}, nil
+			return []planned{{spec: spec}}, 0, nil
 		}
 		reason := "dns skipped"
 		if det, ok := c.dns.Details.(dns.Details); ok && det.Reason != "" {
 			reason = det.Reason
 		}
 		res := skipResult(port, reason)
-		return nil, &res
+		return nil, 0, &res
 	case check.StatusPass, check.StatusWarn:
 		det, ok := c.dns.Details.(dns.Details)
 		if !ok {
 			res := failEarly(port, "dns details missing")
-			return nil, &res
+			return nil, 0, &res
 		}
-		plans := plansFromDNS(det, port)
+		plans, omitted := plansFromDNS(det, port, c.only)
 		if len(plans) == 0 {
-			res := failEarly(port, "no address to dial")
-			return nil, &res
+			res := noAddress(port, c.only)
+			return nil, 0, &res
 		}
-		return plans, nil
+		return plans, omitted, nil
 	default:
 		res := failEarly(port, "missing dns result")
-		return nil, &res
+		return nil, 0, &res
 	}
 }
 
-func plansFromDNS(det dns.Details, port string) []planned {
-	var out []planned
-	if len(det.Addresses.V6) > 0 {
-		out = append(out, planIP(FamilyV6, det.Addresses.V6[0].IP, port))
+func plansFromDNS(det dns.Details, port, only string) (out []planned, omitted int) {
+	add := func(family string, addrs []dns.Address) {
+		if only != "" && only != family {
+			return
+		}
+		if len(addrs) > MaxPerFamily {
+			omitted += len(addrs) - MaxPerFamily
+			addrs = addrs[:MaxPerFamily]
+		}
+		for _, addr := range addrs {
+			out = append(out, planIP(family, addr.IP, port))
+		}
 	}
-	if len(det.Addresses.V4) > 0 {
-		out = append(out, planIP(FamilyV4, det.Addresses.V4[0].IP, port))
+	add(FamilyV6, det.Addresses.V6)
+	add(FamilyV4, det.Addresses.V4)
+	return out, omitted
+}
+
+// noAddress is the failure when DNS answered and there is nothing to dial.
+func noAddress(port, only string) check.Result {
+	res := failEarly(port, "no address to dial")
+	if only == "" {
+		return res
 	}
-	return out
+	res.Summary = "no " + familyName(only) + " address to dial"
+	res.Err = errors.New(res.Summary)
+	res.Details = Details{Port: port, Attempts: []Attempt{}, OnlyFamily: only}
+	return res
 }
 
 func planIP(family, ip, port string) planned {
@@ -341,37 +425,24 @@ func toAttempts(plans []planned) ([]Attempt, []error) {
 	return attempts, causes
 }
 
-func assemble(port string, attempts []Attempt, causes []error, winner string, grace time.Duration, notTried []string) check.Result {
+// assemble finishes det with the attempts and derives the status, code, and summary.
+func assemble(det Details, attempts []Attempt, causes []error) check.Result {
 	status := statusOf(attempts)
-	summary := summaryOf(attempts, winner)
-	if len(notTried) > 0 {
-		note := notTriedClause(notTried)
-		if summary != "" {
-			summary += ", " + note
-		} else {
-			summary = note
-		}
+	summary := summaryOf(attempts, det.Winner)
+	if len(det.NotTried) > 0 {
+		summary += ", " + notTriedClause(det.NotTried)
 	}
-	cp := make([]Attempt, len(attempts))
-	copy(cp, attempts)
-	det := Details{
-		Port:     port,
-		Winner:   winner,
-		Attempts: cp,
+	if det.Omitted > 0 {
+		summary += fmt.Sprintf(", %d more not dialed", det.Omitted)
 	}
-	if len(notTried) > 0 {
-		det.NotTried = append([]string(nil), notTried...)
-	}
-	if grace > 0 {
-		det.Grace = grace
-	}
+	det.Attempts = append([]Attempt{}, attempts...)
 	var err error
-	if status == check.StatusFail || status == check.StatusWarn {
+	if status != check.StatusPass {
 		err = causeErr(summary, attempts, causes)
 	}
 	return check.Result{
 		Name:    "tcp",
-		Code:    tcpCode(attempts),
+		Code:    CodeFor(attempts),
 		Summary: summary,
 		Status:  status,
 		Details: det,
@@ -379,33 +450,67 @@ func assemble(port string, attempts []Attempt, causes []error, winner string, gr
 	}
 }
 
-func tcpCode(attempts []Attempt) string {
+// CodeFor is the TCP code for a set of dials.
+func CodeFor(attempts []Attempt) string {
 	if len(attempts) == 0 {
 		return "tcp.no_address"
 	}
-	var bad []Attempt
-	good := 0
+	v6, v4 := tallyOf(attempts, FamilyV6), tallyOf(attempts, FamilyV4)
+	good, total := v6.good+v4.good, v6.total+v4.total
+	switch {
+	case good == total:
+		return "tcp.ok"
+	case good == 0 && v6.outcome == v4.outcome && v6.outcome != "":
+		return "tcp." + v6.outcome
+	case good == 0 && v6.total == 0 && v4.outcome != "":
+		return "tcp." + v4.outcome
+	case good == 0 && v4.total == 0 && v6.outcome != "":
+		return "tcp." + v6.outcome
+	case good == 0:
+		return "tcp.both"
+	case v6.good == 0 && v6.outcome != "" && v4.good == v4.total:
+		return "tcp." + FamilyV6 + "_" + v6.outcome
+	case v4.good == 0 && v4.outcome != "" && v6.good == v6.total:
+		return "tcp." + FamilyV4 + "_" + v4.outcome
+	default:
+		return "tcp.partial"
+	}
+}
+
+// tally is one family's dials. outcome is set when every failure was the same.
+type tally struct {
+	family  string
+	total   int
+	good    int
+	outcome string
+	fastest time.Duration
+	bad     []Attempt
+}
+
+func tallyOf(attempts []Attempt, family string) tally {
+	t := tally{family: family}
 	for _, a := range attempts {
-		if a.Outcome == OutcomeConnected {
-			good++
+		if a.Family != family {
 			continue
 		}
-		bad = append(bad, a)
-	}
-	if len(bad) == 0 {
-		return "tcp.ok"
-	}
-	if good > 0 && len(bad) == 1 {
-		fam := FamilyV4
-		if bad[0].Family == FamilyV6 {
-			fam = FamilyV6
+		t.total++
+		if a.Outcome == OutcomeConnected {
+			if t.good == 0 || a.Duration < t.fastest {
+				t.fastest = a.Duration
+			}
+			t.good++
+			continue
 		}
-		return "tcp." + fam + "_" + bad[0].Outcome
+		t.bad = append(t.bad, a)
 	}
-	if len(bad) >= 2 && bad[0].Outcome != bad[1].Outcome {
-		return "tcp.both"
+	for i, a := range t.bad {
+		if i > 0 && a.Outcome != t.outcome {
+			t.outcome = ""
+			break
+		}
+		t.outcome = a.Outcome
 	}
-	return "tcp." + bad[0].Outcome
+	return t
 }
 
 func statusOf(attempts []Attempt) check.Status {
@@ -431,34 +536,63 @@ func statusOf(attempts []Attempt) check.Status {
 }
 
 func summaryOf(attempts []Attempt, winner string) string {
-	if len(attempts) == 0 {
-		return "no address to dial"
-	}
-	if len(attempts) == 1 {
-		return clause(attempts[0])
-	}
-	var ok, bad []Attempt
-	for _, a := range attempts {
-		if a.Outcome == OutcomeConnected {
-			ok = append(ok, a)
-		} else {
-			bad = append(bad, a)
-		}
-	}
+	v6, v4 := tallyOf(attempts, FamilyV6), tallyOf(attempts, FamilyV4)
 	switch {
-	case len(ok) == 2:
-		first, second := ok[0], ok[1]
-		if second.Family == winner {
-			first, second = second, first
-		}
-		return clause(first) + ", " + clause(second)
-	case len(ok) == 1 && len(bad) >= 1:
-		return clause(bad[0]) + ", " + clause(ok[0])
-	case len(bad) == 2 && bad[0].Outcome == bad[1].Outcome && sameFailureTail(bad[0].Outcome):
-		return "IPv4 and IPv6 " + failureTail(bad[0].Outcome)
-	default:
-		return clause(attempts[0]) + ", " + clause(attempts[1])
+	case v6.total == 0 && v4.total == 0:
+		return "no address to dial"
+	case v6.total == 0:
+		return v4.clause()
+	case v4.total == 0:
+		return v6.clause()
+	case v6.good+v4.good == 0 && v6.outcome == v4.outcome && sameFailureTail(v6.outcome):
+		return "IPv4 and IPv6 " + failureTail(v6.outcome)
 	}
+	// The family with trouble comes first. With no trouble, the winner does.
+	first, second := v6, v4
+	switch {
+	case len(v6.bad) == 0 && len(v4.bad) > 0,
+		len(v6.bad) == 0 && len(v4.bad) == 0 && winner == FamilyV4:
+		first, second = v4, v6
+	}
+	return first.clause() + ", " + second.clause()
+}
+
+func (t tally) clause() string {
+	if t.total == 1 {
+		if t.good == 1 {
+			return clause(Attempt{Family: t.family, Outcome: OutcomeConnected, Duration: t.fastest})
+		}
+		return clause(t.bad[0])
+	}
+	name := familyName(t.family)
+	switch {
+	case t.good == t.total:
+		return fmt.Sprintf("%s reachable on %s addresses (%dms)", name, every(t.total), t.fastest.Milliseconds())
+	case t.good == 0 && t.outcome != "":
+		return fmt.Sprintf("%s %s on %s addresses", name, failureTail(t.outcome), every(t.total))
+	case t.good == 0:
+		return fmt.Sprintf("%s failed on %s addresses", name, every(t.total))
+	}
+	out := fmt.Sprintf("%s reachable on %d of %d addresses (%dms), %s %s", name, t.good, t.total,
+		t.fastest.Milliseconds(), hostOf(t.bad[0].Address), failureTail(t.bad[0].Outcome))
+	if more := len(t.bad) - 1; more > 0 {
+		out += fmt.Sprintf(" and %d more failed", more)
+	}
+	return out
+}
+
+func every(n int) string {
+	if n == 2 {
+		return "both"
+	}
+	return fmt.Sprintf("all %d", n)
+}
+
+func familyName(family string) string {
+	if family == FamilyV6 {
+		return "IPv6"
+	}
+	return "IPv4"
 }
 
 func sameFailureTail(outcome string) bool {
@@ -471,10 +605,7 @@ func sameFailureTail(outcome string) bool {
 }
 
 func clause(a Attempt) string {
-	name := "IPv4"
-	if a.Family == FamilyV6 {
-		name = "IPv6"
-	}
+	name := familyName(a.Family)
 	switch a.Outcome {
 	case OutcomeConnected:
 		return fmt.Sprintf("%s reachable (%dms)", name, a.Duration.Milliseconds())
@@ -503,6 +634,8 @@ func failureTail(outcome string) string {
 		return "network unreachable"
 	case OutcomeHostUnreachable:
 		return "host unreachable"
+	case OutcomeNoResponse:
+		return "did not respond in time"
 	default:
 		return "dial failed"
 	}

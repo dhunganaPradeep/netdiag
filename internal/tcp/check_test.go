@@ -110,12 +110,6 @@ func TestDialOutcomes(t *testing.T) {
 			v4: []string{"192.0.2.10"}, status: check.StatusPass,
 			summary: "IPv4 reachable (0ms)", winner: FamilyV4,
 		},
-		{
-			name: "first address only", raw: "https://example.com/v1",
-			v4: []string{"192.0.2.1", "192.0.2.2"}, v6: []string{"2001:db8::1", "2001:db8::2"},
-			status: check.StatusPass, winner: FamilyV6,
-			summary: "IPv6 reachable (0ms), IPv4 reachable (0ms)",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -479,21 +473,28 @@ func TestMissingDNS(t *testing.T) {
 func TestPickWinner(t *testing.T) {
 	t.Parallel()
 	t0 := time.Unix(0, 0)
-	v6 := dialResult{outcome: OutcomeConnected, at: t0.Add(40 * time.Millisecond)}
-	v4 := dialResult{outcome: OutcomeConnected, at: t0.Add(10 * time.Millisecond)}
-	if got := pickWinner(FamilyV6, v6, FamilyV4, v4); got != FamilyV4 {
-		t.Fatalf("faster v4: %s", got)
+	up := func(ms int) dialResult {
+		return dialResult{outcome: OutcomeConnected, at: t0.Add(time.Duration(ms) * time.Millisecond)}
 	}
-	v6.at = t0
-	v4.at = t0
-	if got := pickWinner(FamilyV4, v4, FamilyV6, v6); got != FamilyV6 {
-		t.Fatalf("tie prefers v6: %s", got)
+	down := dialResult{outcome: OutcomeRefused, at: t0}
+	v6, v4 := dialSpec{family: FamilyV6}, dialSpec{family: FamilyV4}
+	tests := []struct {
+		name  string
+		specs []dialSpec
+		res   []dialResult
+		want  int
+	}{
+		{"faster v4", []dialSpec{v6, v4}, []dialResult{up(40), up(10)}, 1},
+		{"tie prefers v6", []dialSpec{v4, v6}, []dialResult{up(0), up(0)}, 1},
+		{"tie keeps address order", []dialSpec{v4, v4}, []dialResult{up(5), up(5)}, 0},
+		{"only v6", []dialSpec{v6, v4}, []dialResult{up(40), down}, 0},
+		{"third address", []dialSpec{v4, v4, v4}, []dialResult{down, up(9), up(3)}, 2},
+		{"none", []dialSpec{v6, v4}, []dialResult{down, down}, -1},
 	}
-	if got := pickWinner(FamilyV6, v6, FamilyV4, dialResult{outcome: OutcomeRefused}); got != FamilyV6 {
-		t.Fatalf("only v6: %s", got)
-	}
-	if got := pickWinner(FamilyV6, dialResult{outcome: OutcomeTimeout}, FamilyV4, dialResult{outcome: OutcomeRefused}); got != "" {
-		t.Fatalf("neither: %s", got)
+	for _, tt := range tests {
+		if got := pickWinner(tt.specs, tt.res); got != tt.want {
+			t.Errorf("%s: %d, want %d", tt.name, got, tt.want)
+		}
 	}
 }
 
@@ -527,7 +528,7 @@ func TestAssembleBrokenIPv6(t *testing.T) {
 		{Family: FamilyV6, Address: "[2001:db8::10]:443", Outcome: OutcomeTimeout, Duration: 5000 * time.Millisecond, Error: "i/o timeout"},
 		{Family: FamilyV4, Address: "192.0.2.10:443", Outcome: OutcomeConnected, Duration: 31 * time.Millisecond},
 	}
-	got := assemble("443", attempts, []error{errors.New("i/o timeout"), nil}, FamilyV4, 0, nil)
+	got := assemble(Details{Winner: FamilyV4}, attempts, []error{errors.New("i/o timeout"), nil})
 	if got.Summary != "IPv6 timed out, IPv4 reachable (31ms)" || got.Status != check.StatusWarn {
 		t.Fatalf("%s %q", got.Status, got.Summary)
 	}
@@ -535,7 +536,7 @@ func TestAssembleBrokenIPv6(t *testing.T) {
 		{Family: FamilyV6, Address: "[2001:db8::10]:443", Outcome: OutcomeConnected, Duration: 40 * time.Millisecond},
 		{Family: FamilyV4, Address: "192.0.2.10:443", Outcome: OutcomeConnected, Duration: 10 * time.Millisecond},
 	}
-	got = assemble("443", both, nil, FamilyV4, 0, nil)
+	got = assemble(Details{Winner: FamilyV4}, both, nil)
 	if got.Status != check.StatusPass || got.Summary != "IPv4 reachable (10ms), IPv6 reachable (40ms)" || got.Err != nil {
 		t.Fatalf("%s %q err %v", got.Status, got.Summary, got.Err)
 	}

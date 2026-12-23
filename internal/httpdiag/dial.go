@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/dhunganapradeep/netdiag/internal/dns"
+	"github.com/dhunganapradeep/netdiag/internal/tcp"
 	"github.com/dhunganapradeep/netdiag/internal/tlsdiag"
 	"golang.org/x/net/idna"
 )
@@ -22,6 +23,7 @@ type dialer struct {
 	wantTLS  bool
 	conn     net.Conn
 	resolver dns.Resolver
+	family   string
 	tlsOpts  tlsdiag.Options
 	rec      *recorder
 
@@ -113,6 +115,9 @@ func (d *dialer) dialLiteral(ctx context.Context, host, port string, ip net.IP) 
 	if ip.To4() != nil {
 		network = "tcp4"
 	}
+	if (d.family == tcp.FamilyV4 && network != "tcp4") || (d.family == tcp.FamilyV6 && network != "tcp6") {
+		return nil, wrongFamily(d.family)
+	}
 	start := time.Now()
 	var nd net.Dialer
 	conn, err := nd.DialContext(ctx, network, net.JoinHostPort(host, port))
@@ -137,12 +142,28 @@ func (d *dialer) dialName(ctx context.Context, host, port string) (net.Conn, err
 	if err != nil {
 		return nil, &markedError{code: "http.dns", err: err}
 	}
+	switch d.family {
+	case tcp.FamilyV4:
+		v6 = ""
+	case tcp.FamilyV6:
+		v4 = ""
+	}
+	if v4 == "" && v6 == "" {
+		return nil, &markedError{code: "http.dns", err: wrongFamily(d.family)}
+	}
 	start = time.Now()
 	conn, err := raceDial(ctx, port, v4, v6)
 	if d.rec != nil {
 		d.rec.setConnect(time.Since(start))
 	}
 	return conn, err
+}
+
+func wrongFamily(family string) error {
+	if family == tcp.FamilyV6 {
+		return errors.New("redirect target has no IPv6 address, and --ipv6 was set")
+	}
+	return errors.New("redirect target has no IPv4 address, and --ipv4 was set")
 }
 
 func tlsNames(host string) (string, string) {

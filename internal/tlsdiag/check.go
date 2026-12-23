@@ -70,15 +70,20 @@ func New(tgt target.Target, tcpResult check.Result, tcpCheck *tcp.Check, opts Op
 // Name returns the stable phase id.
 func (c *Check) Name() string { return "tls" }
 
-// Run handshakes the winning TCP connection. A failure is a Result, not a Go error.
+// Run handshakes every TCP connection. A failure is a Result, not a Go error.
+// The result describes the best address, and Conn returns that connection.
 // The TLS connection stays open until Conn or Close.
 func (c *Check) Run(ctx context.Context) check.Result {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	start := c.now()
-	res, conn := c.run(ctx)
+	res, conn, took := c.run(ctx)
 	res.Duration = c.since(start)
+	if took > 0 {
+		// The phase is the handshake it describes, not the wait for other addresses.
+		res.Duration = took
+	}
 	if conn != nil {
 		c.store(conn)
 	}
@@ -117,25 +122,28 @@ func (c *Check) store(conn *tls.Conn) {
 	}
 }
 
-func (c *Check) run(ctx context.Context) (check.Result, *tls.Conn) {
+func (c *Check) run(ctx context.Context) (check.Result, *tls.Conn, time.Duration) {
 	switch {
 	case c.target.Scheme == target.SchemeHTTP:
-		return skip(ReasonHTTP), nil
+		return skip(ReasonHTTP), nil, 0
 	case c.tcp.Status == check.StatusFail:
-		return skip(ReasonTCPFailed), nil
+		return skip(ReasonTCPFailed), nil, 0
 	case c.tcp.Status == check.StatusSkip:
-		return skip(ReasonTCPSkipped), nil
+		return skip(ReasonTCPSkipped), nil, 0
 	case c.tcp.Status != check.StatusPass && c.tcp.Status != check.StatusWarn:
-		return failEarly("missing tcp result"), nil
+		return failEarly("missing tcp result"), nil, 0
 	}
 	if c.tcpCheck == nil {
-		return failEarly("tcp connection was not available"), nil
+		return failEarly("tcp connection was not available"), nil, 0
 	}
-	raw := c.tcpCheck.Conn()
-	if raw == nil {
-		return failEarly("tcp connection was not available"), nil
+	conns, winner := c.tcpCheck.TakeAll()
+	if winner < 0 {
+		for _, ac := range conns {
+			_ = ac.Conn.Close()
+		}
+		return failEarly("tcp connection was not available"), nil, 0
 	}
-	return c.handshake(ctx, raw)
+	return c.handshakeAll(ctx, conns, winner)
 }
 
 func (c *Check) handshake(ctx context.Context, raw net.Conn) (check.Result, *tls.Conn) {

@@ -1,6 +1,9 @@
 package diagnose
 
-import "github.com/dhunganapradeep/netdiag/internal/check"
+import (
+	"github.com/dhunganapradeep/netdiag/internal/check"
+	"github.com/dhunganapradeep/netdiag/internal/tlsdiag"
+)
 
 var ruleTable = buildRules()
 
@@ -23,7 +26,7 @@ func buildRules() []rule {
 		"tcp.v4_network_unreachable", "tcp.v6_network_unreachable",
 		"tcp.v4_host_unreachable", "tcp.v6_host_unreachable",
 		"tcp.v4_no_response", "tcp.v6_no_response",
-		"tcp.v4_other", "tcp.v6_other",
+		"tcp.v4_other", "tcp.v6_other", "tcp.partial",
 	)...)
 	out = append(out, unclassified("tcp", phaseTCP)...)
 
@@ -33,12 +36,12 @@ func buildRules() []rule {
 		"tls.protocol_version", "tls.no_shared_cipher", "tls.alert", "tls.closed",
 		"tls.timeout", "tls.no_certificate", "tls.other", "tls.failed",
 	)...)
-	out = append(out, warnRules("tls", phaseTLS, "tls.expiring", "tls.legacy_protocol")...)
+	out = append(out, warnRules("tls", phaseTLS, "tls.expiring", "tls.legacy_protocol", "tls.partial")...)
 	out = append(out, rule{
 		code:  "tls.insecure",
 		phase: phaseTLS,
 		match: func(f Facts) bool {
-			return f.TLS.Present && f.TLS.Insecure && f.TLS.Status == check.StatusWarn
+			return f.TLS.Present && f.TLS.Insecure && f.TLS.Status == check.StatusWarn && f.TLS.Code != tlsdiag.CodePartial
 		},
 		text: func(f Facts) string { return sentence("tls.insecure", f) },
 		next: func(f Facts) []string { return steps("tls.insecure", f) },

@@ -113,6 +113,10 @@ type Details struct {
 	Insecure bool `json:"insecure,omitempty"`
 	// DaysToExpiry is days until the leaf notAfter, rounded down. Nil when there is no leaf.
 	DaysToExpiry *int `json:"days_to_expiry,omitempty"`
+	// Address is the host:port the other fields describe. HTTP uses it too.
+	Address string `json:"address,omitempty"`
+	// Addresses is one entry per handshake when more than one address connected.
+	Addresses []AddressResult `json:"addresses,omitempty"`
 	// Reason is why the phase was skipped, when it was.
 	Reason string `json:"reason,omitempty"`
 }
