@@ -57,6 +57,8 @@ func sentence(code string, f Facts) string {
 		return "From this host, neither family's first address completed a TCP handshake."
 	case "tcp.no_address":
 		return "From this host, there was no address to dial."
+	case "tcp.no_local_ipv6":
+		return "From this host, IPv6 was not tried because this host has no IPv6 route. The limitation is this machine, not the server."
 	case "tcp.failed":
 		return "From this host, TCP could not dial."
 	case "tcp.unclassified":
@@ -187,6 +189,8 @@ func steps(code string, f Facts) []string {
 		return []string{"Start with a refusal or an unreachable result. A timeout is the least specific."}
 	case "tcp.no_address":
 		return []string{"Check that DNS returned an address, or that the IP literal is usable."}
+	case "tcp.no_local_ipv6":
+		return []string{"Check IPv6 on this machine. The server was not contacted."}
 	case "tcp.failed", "tcp.other", "tcp.unclassified":
 		return []string{"Read the TCP row."}
 	case "tls.expired", "tls.not_yet_valid":
@@ -491,6 +495,12 @@ func observations(f Facts) []Finding {
 	}
 	if f.HTTP.DateSkewed && !clockInTLS(f) {
 		out = append(out, Finding{Code: ObsDateSkew, Text: skewSentence(f.HTTP.Skew) + "."})
+	}
+	if f.TCP.NoLocalIPv6 {
+		out = append(out, Finding{
+			Code: ObsNoLocalIPv6,
+			Text: "This host has no IPv6 route, so IPv6 addresses were not tried.",
+		})
 	}
 	return out
 }

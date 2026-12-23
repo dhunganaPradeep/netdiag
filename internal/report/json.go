@@ -44,6 +44,8 @@ type JSONOptions struct {
 	Scheme string
 	// Port is the target port, including the scheme default.
 	Port string
+	// IPv6Route reports that this host has a route to global IPv6.
+	IPv6Route bool
 }
 
 // Document is one JSON report.
@@ -57,6 +59,8 @@ type Document struct {
 	GeneratedAt string `json:"generated_at"`
 	// Target is the redacted URL plus scheme, host, and port.
 	Target Target `json:"target"`
+	// Host describes the machine that ran the check.
+	Host Host `json:"host"`
 	// Options are the flags that change how to read the document.
 	Options OutputOptions `json:"options"`
 	// ExitCode is the process exit code.
@@ -78,6 +82,13 @@ type Tool struct {
 	Name string `json:"name"`
 	// Version is the linker-injected build version.
 	Version string `json:"version"`
+}
+
+// Host is a fact about the machine that ran the check.
+type Host struct {
+	// IPv6Route reports that a UDP connect found a route to global IPv6.
+	// The connect sends no packets.
+	IPv6Route bool `json:"ipv6_route"`
 }
 
 // Target is the check target after redaction.
@@ -180,6 +191,7 @@ func buildDocument(rep redact.Report, diag diagnose.Diagnosis, opts JSONOptions)
 			Host:   clean(rep.Target()),
 			Port:   clean(opts.Port),
 		},
+		Host: Host{IPv6Route: opts.IPv6Route},
 		Options: OutputOptions{
 			Insecure:    rep.Insecure(),
 			ShowQuery:   rep.ShowQuery(),

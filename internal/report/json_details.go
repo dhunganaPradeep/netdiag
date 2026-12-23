@@ -74,6 +74,9 @@ type TCPDetails struct {
 	GraceUS int64 `json:"grace_us"`
 	// Attempts are the dials.
 	Attempts []TCPAttempt `json:"attempts"`
+	// NotTried lists IPv6 addresses that were not dialed because this host
+	// has no route to global IPv6. Omitted when empty.
+	NotTried []string `json:"not_tried,omitempty"`
 	// Reason is why the phase was skipped, when it was.
 	Reason string `json:"reason"`
 	// Error is the redacted phase error, or empty.
@@ -298,6 +301,9 @@ func tcpDetail(res check.Result) TCPDetails {
 	out.Winner = clean(d.Winner)
 	out.GraceUS = durationUS(d.Grace)
 	out.Reason = clean(d.Reason)
+	if len(d.NotTried) > 0 {
+		out.NotTried = cleanList(d.NotTried)
+	}
 	out.Attempts = make([]TCPAttempt, 0, len(d.Attempts))
 	for _, a := range d.Attempts {
 		out.Attempts = append(out.Attempts, TCPAttempt{

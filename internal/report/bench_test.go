@@ -92,7 +92,7 @@ func BenchmarkWriteJSON(b *testing.B) {
 	diag := diagnose.Diagnose(diagnose.Collect(rep.Results()))
 	opts := report.JSONOptions{
 		Version: "dev", Now: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
-		ExitCode: 1, Scheme: "https", Port: "443",
+		ExitCode: 1, Scheme: "https", Port: "443", IPv6Route: true,
 	}
 	b.ReportAllocs()
 	b.ResetTimer()

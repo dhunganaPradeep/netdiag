@@ -90,6 +90,38 @@ func TestDiagnoseTable(t *testing.T) {
 		{name: "tcp timeout", facts: tcpFail("tcp.timeout"), code: "tcp.timeout"},
 		{name: "tcp both", facts: tcpFail("tcp.both"), code: "tcp.both"},
 		{
+			name: "no local ipv6",
+			facts: func() Facts {
+				f := tcpFail("tcp.no_local_ipv6")
+				return f
+			}(),
+			code:    "tcp.no_local_ipv6",
+			primary: "From this host, IPv6 was not tried because this host has no IPv6 route. The limitation is this machine, not the server.",
+			next:    "Check IPv6 on this machine. The server was not contacted.",
+		},
+		{
+			name: "no local ipv6 observation",
+			facts: func() Facts {
+				f := ready()
+				f.TCP.NoLocalIPv6 = true
+				return f
+			}(),
+			code: "ok",
+			obs:  []string{ObsNoLocalIPv6},
+		},
+		{
+			name: "no local ipv6 beside 503",
+			facts: func() Facts {
+				f := ready()
+				f.HTTP.Status = check.StatusWarn
+				f.HTTP.Code = "http.status_503"
+				f.TCP.NoLocalIPv6 = true
+				return f
+			}(),
+			code: "http.status_503",
+			obs:  []string{ObsNoLocalIPv6},
+		},
+		{
 			name: "v6 unreachable",
 			facts: func() Facts {
 				f := ready()
@@ -569,6 +601,31 @@ func TestNoLeak(t *testing.T) {
 	}
 	if got.Code != "http.status_503" || !hasFinding(got.Secondary, "tcp.v6_timeout") {
 		t.Fatalf("%s %#v", got.Code, got.Secondary)
+	}
+}
+
+func TestCollectNoLocalIPv6(t *testing.T) {
+	t.Parallel()
+	pass := Collect([]check.Result{{
+		Name: "tcp", Status: check.StatusPass, Code: "tcp.ok",
+		Details: tcp.Details{NotTried: []string{"2001:db8::10"}},
+	}})
+	if !pass.TCP.NoLocalIPv6 {
+		t.Fatal("pass did not record the flag")
+	}
+	got := Diagnose(pass)
+	if got.Code != "ok" || len(got.Observations) != 1 || got.Observations[0].Code != ObsNoLocalIPv6 {
+		t.Fatalf("%#v", got)
+	}
+	if got.Observations[0].Text != "This host has no IPv6 route, so IPv6 addresses were not tried." {
+		t.Fatal(got.Observations[0].Text)
+	}
+	fail := Collect([]check.Result{{
+		Name: "tcp", Status: check.StatusFail, Code: "tcp.no_local_ipv6",
+		Details: tcp.Details{NotTried: []string{"2001:db8::10"}},
+	}})
+	if fail.TCP.NoLocalIPv6 || fail.TCP.Code != "tcp.no_local_ipv6" {
+		t.Fatalf("%#v", fail.TCP)
 	}
 }
 

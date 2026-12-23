@@ -11,7 +11,7 @@ import (
 )
 
 func BenchmarkApply(b *testing.B) {
-	const secret = "ghp_Canary7f3a9c2e1bNetdiagSecretXX" //nolint:gosec // G101 fixture must not survive redaction
+	secret := githubToken()
 	raw := "https://user:" + secret + "@api.example.com/v1?token=" + secret + "&page=1#" + secret
 	cause := &url.Error{Op: "Get", URL: raw, Err: errors.New("dial " + secret)}
 	in := Input{

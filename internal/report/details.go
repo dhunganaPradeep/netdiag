@@ -97,6 +97,9 @@ func writeTCP(lw *lineWriter, d tcp.Details) {
 	for _, attempt := range d.Attempts {
 		lw.f("    %s %s %s %dms%s\n", clean(attempt.Family), clean(attempt.Address), clean(attempt.Outcome), attempt.Duration.Milliseconds(), errSuffix(attempt.Error))
 	}
+	if len(d.NotTried) > 0 {
+		lw.f("    ipv6 not tried: %s\n", clean(strings.Join(d.NotTried, ", ")))
+	}
 }
 
 func errSuffix(msg string) string {

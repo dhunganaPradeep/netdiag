@@ -39,6 +39,7 @@ http.timeout
 http.tls
 http.unclassified
 obs.date_skew
+obs.no_local_ipv6
 obs.proxy
 obs.slow_dns
 obs.slow_processing
@@ -50,6 +51,7 @@ tcp.failed
 tcp.host_unreachable
 tcp.network_unreachable
 tcp.no_address
+tcp.no_local_ipv6
 tcp.no_response
 tcp.ok
 tcp.other

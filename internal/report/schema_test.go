@@ -28,6 +28,7 @@ func TestSchemaMatchesStructs(t *testing.T) {
 		"Document":     reflect.TypeOf(report.Document{}),
 		"Tool":         reflect.TypeOf(report.Tool{}),
 		"Target":       reflect.TypeOf(report.Target{}),
+		"Host":         reflect.TypeOf(report.Host{}),
 		"Options":      reflect.TypeOf(report.OutputOptions{}),
 		"Phase":        reflect.TypeOf(report.Phase{}),
 		"Diagnosis":    reflect.TypeOf(report.Diagnosis{}),

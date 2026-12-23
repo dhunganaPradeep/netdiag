@@ -42,11 +42,14 @@ const (
 	ObsProxy = "obs.proxy"
 	// ObsDateSkew is the observation id for Date skew the TLS sentence did not already state.
 	ObsDateSkew = "obs.date_skew"
+	// ObsNoLocalIPv6 is the observation id when IPv6 addresses were not dialed
+	// because this host has no global IPv6 route and IPv4 connected.
+	ObsNoLocalIPv6 = "obs.no_local_ipv6"
 )
 
 // ObservationCodes returns the observation ids in the order the report prints them.
 func ObservationCodes() []string {
-	return []string{ObsSlowDNS, ObsSlowTLS, ObsSlowProcessing, ObsProxy, ObsDateSkew}
+	return []string{ObsSlowDNS, ObsSlowTLS, ObsSlowProcessing, ObsProxy, ObsDateSkew, ObsNoLocalIPv6}
 }
 
 // Phase is one phase's status, code, and duration.
@@ -77,6 +80,9 @@ type DNSFacts struct {
 // TCPFacts is the TCP phase as typed fields.
 type TCPFacts struct {
 	Phase
+	// NoLocalIPv6 is set when IPv6 addresses were not dialed because this host
+	// has no global IPv6 route and another family connected.
+	NoLocalIPv6 bool
 }
 
 // TLSFacts is the TLS phase as typed fields.
@@ -174,7 +180,12 @@ func collectDNS(res check.Result) DNSFacts {
 }
 
 func collectTCP(res check.Result) TCPFacts {
-	return TCPFacts{Phase: phaseOf(res, deriveTCP(res))}
+	out := TCPFacts{Phase: phaseOf(res, deriveTCP(res))}
+	det, ok := res.Details.(tcp.Details)
+	if ok && out.Status == check.StatusPass && len(det.NotTried) > 0 {
+		out.NoLocalIPv6 = true
+	}
+	return out
 }
 
 func collectTLS(res check.Result) TLSFacts {

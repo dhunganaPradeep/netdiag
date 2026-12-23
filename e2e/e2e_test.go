@@ -115,6 +115,9 @@ func TestFaultMatrix(t *testing.T) {
 			if strings.Contains(jsonOut, "_ms") {
 				t.Error("json duration field still uses milliseconds")
 			}
+			if !strings.Contains(jsonOut, `"ipv6_route":`) {
+				t.Error("json missing host.ipv6_route")
+			}
 		})
 	}
 }

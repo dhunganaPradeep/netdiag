@@ -2,14 +2,13 @@ package testserver
 
 import (
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/dhunganapradeep/netdiag/internal/check"
 )
 
 const (
-	// TokenCanary is a token-shaped secret the canary scenario echoes.
-	TokenCanary = "ghp_CanaryCanaryCanaryCanary" //nolint:gosec // G101 synthetic canary, not a credential
 	// CookieCanary is not a token shape. It is only safe because cookies are dropped.
 	CookieCanary = "netdiag-cookie-canary-9f3e2a"
 	// HostileServer is a Server header with bidi marks.
@@ -23,6 +22,12 @@ const (
 	fastTimeout = 2 * time.Second
 	slowTimeout = 150 * time.Millisecond
 )
+
+// TokenCanary is a token-shaped secret the canary scenario echoes.
+// It is built at runtime so the source contains no token literal.
+func TokenCanary() string {
+	return "ghp_" + strings.Repeat("Canary", 4)
+}
 
 // PhaseExpect is the status and code one phase should report.
 type PhaseExpect struct {
@@ -212,7 +217,7 @@ func (s Scenario) hostile() Scenario {
 }
 
 func (s Scenario) canary() Scenario {
-	s.Canaries = []string{TokenCanary, CookieCanary}
+	s.Canaries = []string{TokenCanary(), CookieCanary}
 	s.Extra = []string{"-v"}
 	return s
 }

@@ -37,6 +37,7 @@ type constructors struct {
 		httpdiag.Options,
 	) *httpdiag.Check
 	dial   tcp.Dialer
+	route  tcp.RouteProbe
 	getenv func(string) string
 	notify func(context.Context) (context.Context, context.CancelFunc)
 	now    func() time.Time
@@ -84,7 +85,7 @@ func execute(parent context.Context, cfg config, stdout, stderr io.Writer, ctor 
 	if err != nil {
 		return rejectArg(stderr, err)
 	}
-	results, interrupted, err := ctor.pipeline(ctx, cfg, tgt)
+	results, interrupted, ipv6Route, err := ctor.pipeline(ctx, cfg, tgt)
 	if err != nil {
 		if werr := writeLine(stderr, err.Error()); werr != nil {
 			return ExitFailure
@@ -109,6 +110,7 @@ func execute(parent context.Context, cfg config, stdout, stderr io.Writer, ctor 
 			Interrupted: interrupted,
 			Scheme:      tgt.Scheme,
 			Port:        tgt.Port,
+			IPv6Route:   ipv6Route,
 		}, code)
 	}
 	noColorValue, noColorSet := os.LookupEnv("NO_COLOR")
@@ -137,7 +139,14 @@ func writeJSON(stdout, stderr io.Writer, rep redact.Report, diag diagnose.Diagno
 	return code
 }
 
-func (c constructors) pipeline(ctx context.Context, cfg config, tgt target.Target) ([]check.Result, bool, error) {
+func (c constructors) pipeline(ctx context.Context, cfg config, tgt target.Target) ([]check.Result, bool, bool, error) {
+	q := &ipv6Query{probe: c.route}
+	q.start(ctx)
+	results, interrupted, err := c.runPhases(ctx, cfg, tgt, q.get)
+	return results, interrupted, q.get(ctx), err
+}
+
+func (c constructors) runPhases(ctx context.Context, cfg config, tgt target.Target, route tcp.RouteProbe) ([]check.Result, bool, error) {
 	var tcpC *tcp.Check
 	var tlsC *tlsdiag.Check
 	var httpC *httpdiag.Check
@@ -194,6 +203,10 @@ func (c constructors) pipeline(ctx context.Context, cfg config, tgt target.Targe
 	dnsRes := results[len(results)-1]
 
 	tcpC = c.newTCP(tgt, dnsRes, c.dial)
+	if tcpC == nil {
+		return nil, false, errors.New("tcp check was not constructed")
+	}
+	tcpC.SetRoute(route)
 	tcpRes, stopped := runPhase(1, tcpC.Run)
 	if stopped {
 		return results, interrupted, nil

@@ -72,6 +72,9 @@ type Details struct {
 	Grace time.Duration `json:"-"`
 	// Attempts are the dials, IPv6 first when both families were considered.
 	Attempts []Attempt `json:"attempts"`
+	// NotTried lists IPv6 addresses that were not dialed because this host
+	// has no route to global IPv6. Empty when IPv6 was dialed or DNS returned none.
+	NotTried []string `json:"not_tried,omitempty"`
 	// Reason is why the phase was skipped, when it was.
 	Reason string `json:"reason,omitempty"`
 }
@@ -81,6 +84,7 @@ type Check struct {
 	target target.Target
 	dns    check.Result
 	dialer Dialer
+	route  RouteProbe
 
 	nowFn   func() time.Time
 	afterFn func(time.Duration) <-chan time.Time
@@ -97,7 +101,8 @@ type planned struct {
 }
 
 // New returns a TCP check. A nil dialer uses net.Dialer, which does not
-// resolve because the address is already an IP. The caller bounds ctx
+// resolve because the address is already an IP. A nil route probe dials
+// IPv6. SetRoute installs the per-run probe. The caller bounds ctx
 // by --timeout and the time left under --overall-timeout.
 func New(tgt target.Target, dnsResult check.Result, d Dialer) *Check {
 	if d == nil {
@@ -164,6 +169,14 @@ func (c *Check) run(ctx context.Context) (check.Result, net.Conn) {
 	if early != nil {
 		return *early, nil
 	}
+	plans, skipped := c.dropUnroutableV6(ctx, plans)
+	if len(plans) == 0 {
+		if len(skipped) > 0 {
+			return noLocalIPv6(c.target.Port, skipped), nil
+		}
+		res := failEarly(c.target.Port, "no address to dial")
+		return res, nil
+	}
 	pending := make([]dialSpec, 0, len(plans))
 	for _, p := range plans {
 		if !p.ready {
@@ -178,7 +191,7 @@ func (c *Check) run(ctx context.Context) (check.Result, net.Conn) {
 		plans[i].res = dialed[plans[i].spec.family]
 	}
 	attempts, causes := toAttempts(plans)
-	res := assemble(c.target.Port, attempts, causes, winner, grace)
+	res := assemble(c.target.Port, attempts, causes, winner, grace, skipped)
 	var conn net.Conn
 	if winner != "" {
 		conn = dialed[winner].conn
@@ -328,15 +341,26 @@ func toAttempts(plans []planned) ([]Attempt, []error) {
 	return attempts, causes
 }
 
-func assemble(port string, attempts []Attempt, causes []error, winner string, grace time.Duration) check.Result {
+func assemble(port string, attempts []Attempt, causes []error, winner string, grace time.Duration, notTried []string) check.Result {
 	status := statusOf(attempts)
 	summary := summaryOf(attempts, winner)
+	if len(notTried) > 0 {
+		note := notTriedClause(notTried)
+		if summary != "" {
+			summary += ", " + note
+		} else {
+			summary = note
+		}
+	}
 	cp := make([]Attempt, len(attempts))
 	copy(cp, attempts)
 	det := Details{
 		Port:     port,
 		Winner:   winner,
 		Attempts: cp,
+	}
+	if len(notTried) > 0 {
+		det.NotTried = append([]string(nil), notTried...)
 	}
 	if grace > 0 {
 		det.Grace = grace

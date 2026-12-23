@@ -44,11 +44,11 @@ func (a httpApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "canary.test":
 		if r.URL.Path != "/next" {
 			w.Header().Set("Set-Cookie", "session="+CookieCanary)
-			http.Redirect(w, r, a.httpsURL("canary.test", "/next?token="+TokenCanary), http.StatusFound)
+			http.Redirect(w, r, a.httpsURL("canary.test", "/next?token="+TokenCanary()), http.StatusFound)
 			return
 		}
 		w.Header().Set("Set-Cookie", "session="+CookieCanary)
-		w.Header().Set("X-Request-Id", TokenCanary)
+		w.Header().Set("X-Request-Id", TokenCanary())
 		writeOK(w)
 	case "s401.test":
 		writeStatus(w, http.StatusUnauthorized)

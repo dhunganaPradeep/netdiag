@@ -8,12 +8,13 @@
     "Document": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["schema_version", "tool", "generated_at", "target", "options", "exit_code", "status", "interrupted", "phases", "diagnosis"],
+      "required": ["schema_version", "tool", "generated_at", "target", "host", "options", "exit_code", "status", "interrupted", "phases", "diagnosis"],
       "properties": {
         "schema_version": {"type": "integer", "const": 1},
         "tool": {"$ref": "#/$defs/Tool"},
         "generated_at": {"type": "string", "format": "date-time"},
         "target": {"$ref": "#/$defs/Target"},
+        "host": {"$ref": "#/$defs/Host"},
         "options": {"$ref": "#/$defs/Options"},
         "exit_code": {"type": "integer"},
         "status": {"type": "string", "enum": ["PASS", "WARN", "FAIL", "INCOMPLETE"]},
@@ -40,6 +41,15 @@
         "scheme": {"type": "string"},
         "host": {"type": "string", "description": "Redacted host."},
         "port": {"type": "string"}
+      }
+    },
+    "Host": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["ipv6_route"],
+      "description": "The machine that ran the check, not the target.",
+      "properties": {
+        "ipv6_route": {"type": "boolean", "description": "This host has a route to global IPv6. The probe is a UDP connect and sends no packets."}
       }
     },
     "Options": {
@@ -142,6 +152,7 @@
         "winner": {"type": "string"},
         "grace_us": {"type": "integer", "minimum": 0},
         "attempts": {"type": "array", "items": {"$ref": "#/$defs/TCPAttempt"}},
+        "not_tried": {"type": "array", "items": {"type": "string"}, "description": "IPv6 addresses not dialed because this host has no route to global IPv6. Omitted when empty."},
         "reason": {"type": "string"},
         "error": {"type": "string"}
       }

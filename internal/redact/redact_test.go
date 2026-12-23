@@ -41,8 +41,8 @@ func TestApplyURL(t *testing.T) {
 func TestApplyHeadersAndError(t *testing.T) {
 	t.Parallel()
 	const secret = "s3cret-value"
-	jwt := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-	token := "ghp_Canary7f3a9c2e1bNetdiagSecretXX" //nolint:gosec // G101 fixture must not survive redaction
+	jwt := fakeJWT()
+	token := githubToken()
 	rawURL := "https://user:" + secret + "@api.example.com/a?token=" + secret
 	cause := &url.Error{Op: "Get", URL: rawURL, Err: errors.New("dial failed " + token)}
 	ttl := uint32(30)
@@ -180,7 +180,7 @@ func TestBenignQueryKeys(t *testing.T) {
 
 func TestQueryDefaultDeny(t *testing.T) {
 	t.Parallel()
-	const secret = "plainsecretvalue"
+	secret := plainSecret()
 	raw := "https://api.example.com/hooks/550e8400-e29b-41d4-a716-446655440000?page=2&limit=10&code=" + secret + "&session=" + secret + "&id=42"
 	got := redactURL(raw, false)
 	if strings.Contains(got, secret) || strings.Contains(got, "id=42") {
@@ -199,8 +199,8 @@ func TestQueryDefaultDeny(t *testing.T) {
 
 func TestShowQueryKeepsValuesAndScrubsTokens(t *testing.T) {
 	t.Parallel()
-	const secret = "plainsecretvalue"
-	jwt := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+	secret := plainSecret()
+	jwt := fakeJWT()
 	raw := "https://user:" + secret + "@api.example.com/a?code=" + secret + "&tok=" + jwt
 	got := redactURL(raw, true)
 	if strings.Contains(got, "user:"+secret) || strings.Contains(got, jwt) {
@@ -213,7 +213,7 @@ func TestShowQueryKeepsValuesAndScrubsTokens(t *testing.T) {
 
 func TestPathTokenShape(t *testing.T) {
 	t.Parallel()
-	const token = "ghp_Canary7f3a9c2e1bNetdiagSecretXX" //nolint:gosec // G101 fixture must not survive redaction
+	token := githubToken()
 	raw := "https://hooks.example.com/webhook/" + token + "/550e8400-e29b-41d4-a716-446655440000"
 	got := redactURL(raw, false)
 	if strings.Contains(got, token) {

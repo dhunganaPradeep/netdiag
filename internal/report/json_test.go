@@ -297,7 +297,7 @@ func TestJSONSanitizesHostileStrings(t *testing.T) {
 
 func TestJSONCanary(t *testing.T) {
 	t.Parallel()
-	const canary = "ghp_Canary7f3a9c2e1bNetdiagSecretXX" //nolint:gosec // G101 fixture must not appear in output
+	canary := githubToken()
 	raw := "https://user:" + canary + "@api.example.com/a?code=" + canary + "&page=1"
 	base := []check.Result{
 		{Name: "dns", Code: "dns.ok", Status: check.StatusPass, Summary: "ok " + canary},

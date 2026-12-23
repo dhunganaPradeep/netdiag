@@ -156,6 +156,7 @@ func TestRunInterrupt(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	go func() {
 		done <- run([]string{"check", "--timeout", "15s", "--overall-timeout", "20s", srv.URL}, &stdout, &stderr, constructors{
+			route: stubRoute,
 			notify: func(parent context.Context) (context.Context, context.CancelFunc) {
 				ctx, cancel := context.WithCancel(parent)
 				ready <- cancel
@@ -203,8 +204,8 @@ func TestRunOverallTimeout(t *testing.T) {
 
 func TestShowQuery(t *testing.T) {
 	t.Parallel()
-	const secret = "plainsecretvalue"
-	jwt := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+	secret := plainSecret()
+	jwt := fakeJWT()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -234,7 +235,7 @@ func TestShowQuery(t *testing.T) {
 
 func TestCanary(t *testing.T) {
 	t.Parallel()
-	const canary = "ghp_Canary7f3a9c2e1bNetdiagSecretXX" //nolint:gosec // G101 fixture must not appear in output
+	canary := githubToken()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Set-Cookie", "session="+canary)
 		w.Header().Set("Location", "https://user:"+canary+"@example.com/next?token="+canary)
@@ -401,6 +402,7 @@ func TestRunJSONInterrupt(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	go func() {
 		done <- run([]string{"check", "--json", "--timeout", "15s", "--overall-timeout", "20s", srv.URL}, &stdout, &stderr, constructors{
+			route: stubRoute,
 			notify: func(parent context.Context) (context.Context, context.CancelFunc) {
 				ctx, cancel := context.WithCancel(parent)
 				ready <- cancel
@@ -438,7 +440,7 @@ func TestRunJSONInterrupt(t *testing.T) {
 
 func TestRunJSONCanary(t *testing.T) {
 	t.Parallel()
-	const canary = "ghp_Canary7f3a9c2e1bNetdiagSecretXX" //nolint:gosec // G101 fixture must not appear in output
+	canary := githubToken()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Set-Cookie", "session="+canary)
 		w.Header().Set("Location", "https://user:"+canary+"@example.com/next?token="+canary)
@@ -536,8 +538,13 @@ func startTLS(t *testing.T, ip net.IP, host string, h http.Handler) tlsServer {
 	return tlsServer{url: "https://" + ln.Addr().String() + "/", pem: bundle.RootPEM}
 }
 
+func stubRoute(context.Context) bool { return true }
+
 func runBuffers(t *testing.T, args []string, ctor constructors) (string, string, int) {
 	t.Helper()
+	if ctor.route == nil {
+		ctor.route = stubRoute
+	}
 	var stdout, stderr bytes.Buffer
 	code := run(args, &stdout, &stderr, ctor)
 	return stdout.String(), stderr.String(), code

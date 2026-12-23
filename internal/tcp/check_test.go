@@ -527,7 +527,7 @@ func TestAssembleBrokenIPv6(t *testing.T) {
 		{Family: FamilyV6, Address: "[2001:db8::10]:443", Outcome: OutcomeTimeout, Duration: 5000 * time.Millisecond, Error: "i/o timeout"},
 		{Family: FamilyV4, Address: "192.0.2.10:443", Outcome: OutcomeConnected, Duration: 31 * time.Millisecond},
 	}
-	got := assemble("443", attempts, []error{errors.New("i/o timeout"), nil}, FamilyV4, 0)
+	got := assemble("443", attempts, []error{errors.New("i/o timeout"), nil}, FamilyV4, 0, nil)
 	if got.Summary != "IPv6 timed out, IPv4 reachable (31ms)" || got.Status != check.StatusWarn {
 		t.Fatalf("%s %q", got.Status, got.Summary)
 	}
@@ -535,7 +535,7 @@ func TestAssembleBrokenIPv6(t *testing.T) {
 		{Family: FamilyV6, Address: "[2001:db8::10]:443", Outcome: OutcomeConnected, Duration: 40 * time.Millisecond},
 		{Family: FamilyV4, Address: "192.0.2.10:443", Outcome: OutcomeConnected, Duration: 10 * time.Millisecond},
 	}
-	got = assemble("443", both, nil, FamilyV4, 0)
+	got = assemble("443", both, nil, FamilyV4, 0, nil)
 	if got.Status != check.StatusPass || got.Summary != "IPv4 reachable (10ms), IPv6 reachable (40ms)" || got.Err != nil {
 		t.Fatalf("%s %q err %v", got.Status, got.Summary, got.Err)
 	}

@@ -1,6 +1,6 @@
 # Interpreting failures
 
-A report is four phases. Read the diagnosis at the bottom, not the first non-PASS row. An IPv6 timeout is a warning and an HTTP 503 is also a warning; the 503 is the cause, and the IPv6 timeout is listed under "Also noteworthy". Later SKIP rows did not run; they are not extra failures.
+A report is four phases. Read the diagnosis at the bottom, not the first non-PASS row. An IPv6 timeout is a warning when this host has an IPv6 route, and an HTTP 503 is also a warning; the 503 is the cause, and the IPv6 timeout is listed under "Also noteworthy". A missing IPv6 route is a fact about this machine. Later SKIP rows did not run; they are not extra failures.
 
 The default report is compact: a title, the target host, one line per phase, then the primary sentence, next steps, and, when present, "Also noteworthy" and "Observations". `-v` adds the lines under a row: DNS addresses and queries, TCP attempts, the certificate chain, redirect hops, and recorded response headers. That is where a redirect target and a `Server` header show up.
 
@@ -21,7 +21,7 @@ Status and exit rules are in the next two sections.
 - **FAIL** — this phase did not succeed. Dependents are SKIP.
 - **SKIP** — not executed. The summary names the dependency that failed.
 
-The diagnosis is the primary sentence. Next steps say what to open. "Also noteworthy" lists every other warning. Observations (a slow phase, a proxy variable, Date skew) do not change the status or the exit code.
+The diagnosis is the primary sentence. Next steps say what to open. "Also noteworthy" lists every other warning. Observations (a slow phase, a proxy variable, Date skew, a missing IPv6 route) do not change the status or the exit code.
 
 ## Exit codes
 
@@ -68,7 +68,9 @@ The port comes from the URL: 443 for https, 80 for http, and an explicit port wi
 | --- | --- | --- |
 | PASS, one family | That family completed a handshake. The other family had no address to dial. | Nothing in TCP. If the request still fails, read TLS or HTTP. |
 | PASS, both families | Both handshakes completed. The summary names the winner and both connect times. | Nothing in TCP. A browser may still have picked a different address from the DNS list. |
-| WARN, one family failed | One handshake completed and the other did not. This is the broken-IPv6 case when IPv6 times out and IPv4 connects. TLS still runs, on the winner. | The failing family's address, route, and firewall. The working family shows the service itself is up. |
+| PASS, IPv6 not tried | This host has no route to global IPv6, and IPv4 connected. The summary lists the IPv6 addresses. They were not dialed. `obs.no_local_ipv6` does not change the exit code. | This machine's IPv6 route, when the service has to be reached over IPv6. The server was not at fault. |
+| WARN, one family failed | One handshake completed and the other did not. This is the broken-IPv6 case when this host has an IPv6 route, IPv6 times out, and IPv4 connects. TLS still runs, on the winner. | The failing family's address, route, and firewall. The working family shows the service itself is up. |
+| FAIL, no local IPv6 route | The target has no IPv4 address, and this host has no route to global IPv6. The server was not dialed. | IPv6 on this machine. |
 | FAIL, connection refused | A peer sent a reset. Something is reachable and is refusing the port. | The process listening on that port, and any firewall that rejects rather than drops. |
 | FAIL, timed out | No handshake before the deadline. The host may be up, slow, or dropping SYNs. | The address, the route, and firewalls that drop packets. Do not read this as a closed port. |
 | FAIL, network unreachable | The local stack or a router has no route to that network. | Local routes and the upstream that should carry that prefix. |
@@ -80,6 +82,16 @@ The port comes from the URL: 443 for https, 80 for http, and an explicit port wi
 A timeout does not prove the name is wrong (that is DNS), that the port is closed (that is a refusal), or that the host is powered off. It proves only that no handshake finished in time. Unreachable is different: some router, or this machine, actively reported that it could not forward the packet. Refusal is different again: a machine answered with a reset.
 
 Once one family connects, the other gets a short grace window: at least 250ms, three times the winner's connect time, and at most 1s, and never longer than the time still left on the phase deadline. If the deadline is what stops the wait, the row says timed out. If the grace window stops it, the row says the full timeout was not used.
+
+### No local IPv6 route
+
+The check asks once per run, in parallel with DNS, whether this host has a route to global IPv6. The probe is a UDP connect to a documentation address and sends no packets. Loopback, link-local, and unique-local addresses are still dialed, because that route is not what reaches them.
+
+Three cases:
+
+- **No route, and IPv4 connects.** TCP is PASS. The summary lists the IPv6 addresses and says they were not tried because this host has no IPv6 route. The diagnosis adds `obs.no_local_ipv6`. The observation does not change a status or the exit code. TLS and HTTP still run on the IPv4 connection.
+- **No route, and the target has only IPv6 addresses.** TCP is FAIL, code `tcp.no_local_ipv6`. The sentence says the limitation is this host, not the server. TLS and HTTP are skipped.
+- **A route exists, and the IPv6 dial fails, times out, or gets no response.** Unchanged. IPv4 connecting makes TCP a warning (`tcp.v6_timeout`, `tcp.v6_no_response`, and the other `tcp.v6_*` codes).
 
 ## TLS
 
@@ -148,7 +160,7 @@ Priority, not the first non-PASS row:
 
 - **Primary** is the earliest FAIL. Later phases are SKIP because of it, and SKIP is never a cause. With no FAIL, the primary is the HTTP warning. With neither, it is the earliest remaining warning.
 - **Secondary** is every other warning, in phase order, under "Also noteworthy". An `--insecure` downgrade on the first hop (`tls.insecure`) or a later hop (`http.insecure`) is always at least secondary, and primary when nothing outranks it.
-- **Observations** never change a status or the exit code. DNS is slow when the lookup takes more than 500ms. TCP connect time is the round-trip estimate, not a slow finding. The TLS handshake is slow when it takes more than three times that connect, and at least 50ms. Server processing is the time to first byte minus that connect. It is slow when that remainder is more than twice the connect, and at least 500ms. A sub-millisecond path does not flag. If TCP did not pass or warn, those two notes are omitted. A proxy variable and a Date skew over five minutes are observations too.
+- **Observations** never change a status or the exit code. DNS is slow when the lookup takes more than 500ms. TCP connect time is the round-trip estimate, not a slow finding. The TLS handshake is slow when it takes more than three times that connect, and at least 50ms. Server processing is the time to first byte minus that connect. It is slow when that remainder is more than twice the connect, and at least 500ms. A sub-millisecond path does not flag. If TCP did not pass or warn, those two notes are omitted. A proxy variable, a Date skew over five minutes, and a missing IPv6 route when IPv4 connected are observations too.
 
 Every sentence is scoped to this host and, where a dial is the subject, to the first address of each family. The wording is a function of typed outcome codes, not of summary text.
 
@@ -244,6 +256,10 @@ Neither family's first address completed a handshake, and the two failures diffe
 
 There was no address to dial.
 
+### tcp.no_local_ipv6
+
+This host has no IPv6 route, and the target has no IPv4 address, so IPv6 was not tried. The limitation is this machine, not the server. The server was not contacted.
+
 ### tcp.failed
 
 TCP did not start the dial. Read the TCP row.
@@ -254,7 +270,7 @@ The TCP phase failed or warned without an outcome code. Read the TCP row.
 
 ### tcp.v6_timeout
 
-The first IPv6 address timed out and IPv4 connected. Check the IPv6 route and firewall. The service answered on IPv4 from this host.
+The first IPv6 address timed out and IPv4 connected. This host had an IPv6 route. Check that route and the firewall. The service answered on IPv4 from this host.
 
 ### tcp.v4_timeout
 
@@ -470,7 +486,7 @@ The HTTP phase failed or warned without an outcome code. Read the HTTP row. The 
 
 ### Observations
 
-`obs.slow_dns` is a lookup over 500ms. `obs.slow_tls` is a handshake over three times the TCP connect time, and at least 50ms. `obs.slow_processing` is server time (first byte minus that connect) over twice the connect, and at least 500ms. Connect time itself is not an observation. `obs.proxy` names `HTTP_PROXY`, `HTTPS_PROXY`, or `NO_PROXY` when one of them is set: netdiag connected directly, and the customer's client may use a proxy. `obs.date_skew` says how far this clock is from the server Date header when that gap is over five minutes and an expired or not-yet-valid certificate sentence has not already said so.
+`obs.slow_dns` is a lookup over 500ms. `obs.slow_tls` is a handshake over three times the TCP connect time, and at least 50ms. `obs.slow_processing` is server time (first byte minus that connect) over twice the connect, and at least 500ms. Connect time itself is not an observation. `obs.proxy` names `HTTP_PROXY`, `HTTPS_PROXY`, or `NO_PROXY` when one of them is set: netdiag connected directly, and the customer's client may use a proxy. `obs.date_skew` says how far this clock is from the server Date header when that gap is over five minutes and an expired or not-yet-valid certificate sentence has not already said so. `obs.no_local_ipv6` says this host has no IPv6 route, so IPv6 addresses were not tried. It is recorded when IPv4 connected. It does not change a status or the exit code. The `tcp.no_local_ipv6` failure already states that fact, and does not repeat it as an observation.
 
 ## Worked examples
 
@@ -538,7 +554,7 @@ Read `diagnosis` the same way as the sentences at the bottom of the human report
 
 `options.insecure` is the `--insecure` flag. `options.show_query` means query values were kept; token shapes are still `REDACTED`. `options.dns_degraded` means the system resolver could not tell NXDOMAIN from NODATA. The human banners are not printed in this mode.
 
-`target.url` and `target.host` are redacted. `tool.version` is the build's `git describe` string, or `dev` when the binary was not linked with it.
+`target.url` and `target.host` are redacted. `host.ipv6_route` is a boolean about this machine: a UDP connect found a route to global IPv6. It is always present. `tool.version` is the build's `git describe` string, or `dev` when the binary was not linked with it.
 
 Every result code and diagnosis code is listed in [docs/schema/codes.v1.txt](schema/codes.v1.txt). The fields are [docs/schema/report.v1.json](schema/report.v1.json). Ignore unknown fields. A renamed or removed field or code is a new `schema_version`.
 

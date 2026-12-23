@@ -18,6 +18,7 @@ func BenchmarkDiagnose(b *testing.B) {
 	f.TLS.Duration = HandshakeMultiple*f.TCP.Duration + time.Millisecond
 	f.HTTP.TTFB = f.TCP.Duration + ProcessingMultiple*f.TCP.Duration + time.Millisecond
 	f.HTTP.Proxy = []string{"HTTPS_PROXY"}
+	f.TCP.NoLocalIPv6 = true
 	b.ReportAllocs()
 	for b.Loop() {
 		Diagnose(f)

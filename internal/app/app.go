@@ -15,6 +15,7 @@ import (
 	"github.com/dhunganapradeep/netdiag/internal/dns"
 	"github.com/dhunganapradeep/netdiag/internal/httpdiag"
 	"github.com/dhunganapradeep/netdiag/internal/target"
+	"github.com/dhunganapradeep/netdiag/internal/tcp"
 	"github.com/dhunganapradeep/netdiag/internal/tlsdiag"
 )
 
@@ -100,6 +101,12 @@ type config struct {
 // A cancelled check still prints the partial report.
 func Run(args []string, stdout, stderr io.Writer) int {
 	return run(args, stdout, stderr, constructors{})
+}
+
+// RunWithProbe executes the CLI with an IPv6 route probe in place of the UDP connect.
+// A nil probe uses the default, which sends no packets. The command line is unchanged.
+func RunWithProbe(args []string, stdout, stderr io.Writer, probe tcp.RouteProbe) int {
+	return run(args, stdout, stderr, constructors{route: probe})
 }
 
 func run(args []string, stdout, stderr io.Writer, ctor constructors) int {

@@ -15,7 +15,7 @@ func buildRules() []rule {
 
 	out = append(out, failRules("tcp", phaseTCP,
 		"tcp.timeout", "tcp.refused", "tcp.network_unreachable", "tcp.host_unreachable",
-		"tcp.no_response", "tcp.other", "tcp.both", "tcp.no_address", "tcp.failed",
+		"tcp.no_response", "tcp.other", "tcp.both", "tcp.no_address", "tcp.no_local_ipv6", "tcp.failed",
 	)...)
 	out = append(out, warnRules("tcp", phaseTCP,
 		"tcp.v4_timeout", "tcp.v6_timeout",
